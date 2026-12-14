@@ -1,0 +1,13 @@
+# Project place file
+/RobloxRojoTest.rbxlx
+
+# Roblox Studio lock files
+/*.rbxlx.lock
+/*.rbxl.lock
+
+sourcemap.json
+
+# Local editor backups and scratch artifacts
+*.bak
+.brud/
+upgrade_*.local.py

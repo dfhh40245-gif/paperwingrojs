@@ -13,9 +13,9 @@ local GameConfig = {}
 -- Distance / movement -------------------------------------------------------
 GameConfig.MetersPerStud = 0.25 -- 4 studs == 1 m
 GameConfig.Corridor = {
-	HalfWidth = 36,
+	HalfWidth = 48,
 	MinHeight = 8, -- enemy/coin lower spawn band; aircraft can land below this
-	MaxHeight = 44,
+	MaxHeight = 52,
 	GroundY = 0,
 	PlaneGroundClearance = 1.6,
 }

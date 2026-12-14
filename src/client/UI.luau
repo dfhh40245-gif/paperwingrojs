@@ -721,8 +721,8 @@ local function buildMenu()
 	})
 	local tutorialLines = {
 		"W accelerates; S brakes; A/D turn",
-		"Q/E controls altitude",
-		"Mouse aims; hold left click to spray",
+		"Q/E altitude; hold Shift to lock height",
+		"Left Ctrl boosts; mouse aims and sprays",
 		"Use a U-turn to fly back the other way",
 	}
 	for index, line in ipairs(tutorialLines) do
@@ -1873,7 +1873,7 @@ function UI.OpenSettings()
 		text(parent, {
 			Name = "Intro",
 			Size = UDim2.new(1, -12, 0, 42),
-			Text = "Select a binding, then press the new keyboard key. Mouse 1 remains the primary fire control.",
+			Text = "Select a binding, then press a new key. Shift is reserved for altitude hold; Left Ctrl is the default boost.",
 			Font = FONT_REG,
 			TextSize = 13,
 			TextColor3 = C.InkSoft,

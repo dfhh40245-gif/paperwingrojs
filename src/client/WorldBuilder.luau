@@ -580,14 +580,14 @@ local function buildElectricalBoundaries(parent, zone, centerZ, halfLength, rng)
 	local width = corridor.HalfWidth
 	local top = corridor.MaxHeight
 	local length = halfLength * 2
-	local cyan = Color3.fromRGB(90, 225, 255)
-	local warning = Color3.fromRGB(255, 82, 62)
-	local gold = Color3.fromRGB(255, 210, 82)
+	local cyan = Color3.fromRGB(255, 76, 92)
+	local warning = Color3.fromRGB(255, 40, 66)
+	local gold = Color3.fromRGB(255, 220, 92)
 
 	for _, side in ipairs({ -1, 1 }) do
 		local wall = part(parent, "ElectricalWall", Vector3.new(0.7, top, length),
 			Vector3.new(side * width, top * 0.5, centerZ), cyan, Enum.Material.ForceField)
-		wall.Transparency = 0.82
+		wall.Transparency = 0.67
 		wall.Reflectance = 0.08
 
 		for _, y in ipairs({ 1.4, top - 1.2 }) do
@@ -611,23 +611,12 @@ local function buildElectricalBoundaries(parent, zone, centerZ, halfLength, rng)
 				slash.Transparency = 0.02
 			end
 
-			local sign = Instance.new("BillboardGui")
-			sign.Name = "DangerSign"
-			sign.Size = UDim2.fromOffset(118, 34)
-			sign.StudsOffset = Vector3.new(0, 3.8, 0)
-			sign.AlwaysOnTop = true
-			sign.MaxDistance = 240
-			sign.Parent = post
-			local label = Instance.new("TextLabel")
-			label.Size = UDim2.fromScale(1, 1)
-			label.BackgroundColor3 = Color3.fromRGB(45, 20, 25)
-			label.BackgroundTransparency = 0.08
-			label.Text = "DANGER  ⚡"
-			label.TextColor3 = gold
-			label.TextStrokeTransparency = 0.4
-			label.Font = Enum.Font.GothamBlack
-			label.TextScaled = true
-			label.Parent = sign
+			-- A bright ring and hot-red core mark the hazard without words.
+			local beaconPosition = Vector3.new(side * (width - 1.4), top * 0.5, z)
+			local halo = cylinder(parent, "HazardHalo", Vector3.new(0.5, 4.8, 4.8), beaconPosition, gold, NEON)
+			halo.Transparency = 0.04
+			local core = ball(parent, "HazardCore", 2.0, beaconPosition, warning, NEON)
+			core.Transparency = 0.02
 		end
 
 		for boltIndex = 1, 7 do
@@ -649,7 +638,7 @@ local function buildElectricalBoundaries(parent, zone, centerZ, halfLength, rng)
 
 	local ceiling = part(parent, "ElectricalCeiling", Vector3.new(width * 2, 0.6, length),
 		Vector3.new(0, top, centerZ), cyan, Enum.Material.ForceField)
-	ceiling.Transparency = 0.88
+	ceiling.Transparency = 0.80
 	ceiling.CanCollide = false
 	for _, x in ipairs({ -width + 4, 0, width - 4 }) do
 		local rail = part(parent, "CeilingWarningRail", Vector3.new(0.65, 0.55, length),
@@ -716,7 +705,7 @@ function WorldBuilder.BuildChunk(zoneId: string, centerZ: number, halfLength: nu
 	if zone.Style == "town" or zone.Style == "canyon" then
 		for i = 1, 5 do
 			local x = (i - 3) * 34 + rng:NextNumber(-10, 10)
-			local y = 52 + rng:NextNumber(0, 22)
+			local y = GameConfig.Corridor.MaxHeight + 8 + rng:NextNumber(0, 22)
 			local z = centerZ + rng:NextNumber(-halfLength, halfLength)
 			local cloud = WorldBuilder.BuildCloud(Vector3.new(x, y, z), 1.0 + rng:NextNumber() * 0.8)
 			cloud.Parent = model

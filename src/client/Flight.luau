@@ -140,12 +140,15 @@ local coinsFolder: Folder?
 local projectilesFolder: Folder?
 local atmosphere: Atmosphere?
 local sky: Sky?
+local boundaryWarningEffect: ColorCorrectionEffect? = nil
 
 local planePos = Vector3.new(0, GameConfig.Corridor.PlaneGroundClearance or 2.3, 0)
 local planeVelocity = Vector3.zero
 local planeRotation = CFrame.lookAt(Vector3.zero, Vector3.new(0, 0, -1))
 local headingYaw = 0
 local wrongWay = false
+local altitudeHoldActive = false
+local altitudeHoldY: number? = nil
 local bank = 0
 local grounded = true
 local crashing = false
@@ -215,7 +218,7 @@ local keyBindings: { [string]: Enum.KeyCode } = {
 	Descend = Enum.KeyCode.Q,
 	Ascend = Enum.KeyCode.E,
 	Fire = Enum.KeyCode.Space, -- optional keyboard fire; left mouse remains primary
-	Boost = Enum.KeyCode.LeftShift,
+	Boost = Enum.KeyCode.LeftControl,
 }
 local fireHeld = false
 local fireMode: string? = nil
@@ -540,6 +543,48 @@ local function readInput(): Vector3
 	return Vector3.new(x, y, throttle)
 end
 
+-- Shift captures the plane's current Y position and holds it until released.
+-- The effect is independent of steering and forward acceleration.
+local function ensureBoundaryWarningEffect()
+	if boundaryWarningEffect and boundaryWarningEffect.Parent then
+		return
+	end
+	local effect = Instance.new("ColorCorrectionEffect")
+	effect.Name = "FlightBoundaryWarning"
+	effect.Enabled = false
+	effect.Parent = Lighting
+	boundaryWarningEffect = effect
+end
+
+local function updateBoundaryWarningEffect()
+	local effect = boundaryWarningEffect
+	if not effect or not effect.Parent then
+		return
+	end
+	local corridor = GameConfig.Corridor
+	local sideGap = corridor.HalfWidth - math.abs(planePos.X)
+	local ceilingGap = corridor.MaxHeight - planePos.Y
+	local sideDanger = math.clamp((10 - sideGap) / 10, 0, 1)
+	local ceilingDanger = math.clamp((8 - ceilingGap) / 8, 0, 1)
+	local danger = math.max(sideDanger, ceilingDanger)
+	if crashing then
+		danger = 1
+	end
+	local pulse = 0.88 + math.abs(math.sin(runTime * 9)) * 0.12
+	local strength = danger * pulse
+	effect.Enabled = danger > 0.01
+	effect.TintColor = Color3.new(1, 1 - 0.48 * strength, 1 - 0.5 * strength)
+	effect.Saturation = 0.12 * strength
+	effect.Contrast = 0.12 * strength
+end
+
+local function clearBoundaryWarningEffect()
+	if boundaryWarningEffect then
+		boundaryWarningEffect:Destroy()
+		boundaryWarningEffect = nil
+	end
+end
+
 -- Fire intent is tracked per source so releasing one input (for example the
 -- mouse) does not cancel another that is still held (for example Space).
 local function refreshFireState()
@@ -765,14 +810,18 @@ local function buildHangar(requestedTheme: string?)
 		ring.Parent = pod
 		local egg = Instance.new("Part")
 		egg.Name = "Egg"
-		egg.Size = if featured then Vector3.new(6.5, 8.5, 6.5) else Vector3.new(5, 6.5, 5)
+		-- Roblox's Head mesh has a broad crown and a narrowing chin. Flip it
+		-- vertically so the broad end sits low and the narrow pole points up,
+		-- giving the egg a genuine asymmetrical ovoid silhouette.
+		egg.Size = if featured then Vector3.new(6.2, 9.2, 6.2) else Vector3.new(4.8, 7.2, 4.8)
 		egg.CFrame = CFrame.new(position + Vector3.new(0, if featured then 5.8 else 4.8, 0))
+			* CFrame.Angles(math.pi, 0, 0)
 		egg.Color = eggCfg.Color
 		egg.Material = Enum.Material.SmoothPlastic
 		egg.Shape = Enum.PartType.Ball
 		local eggMesh = Instance.new("SpecialMesh")
 		eggMesh.MeshType = Enum.MeshType.Head
-		eggMesh.Scale = Vector3.new(1.05, 1.18, 1.05)
+		eggMesh.Scale = Vector3.new(1.0, 1.42, 1.0)
 		eggMesh.Parent = egg
 		egg.Anchored = true
 		egg.CanCollide = false
@@ -780,7 +829,8 @@ local function buildHangar(requestedTheme: string?)
 		local shine = Instance.new("Part")
 		shine.Name = "Shine"
 		shine.Size = Vector3.new(1.4, 3.4, 1.4)
-		shine.CFrame = egg.CFrame * CFrame.new(-1.8, 1.5, -1.5) * CFrame.Angles(0.3, 0, 0.35)
+		shine.CFrame = CFrame.new(egg.Position + Vector3.new(-1.8, 1.7, -1.5))
+			* CFrame.Angles(0.3, 0, 0.35)
 		shine.Color = Color3.new(1, 1, 1)
 		shine.Material = Enum.Material.Neon
 		shine.Transparency = 0.25
@@ -2101,6 +2151,19 @@ local function update(dt: number)
 
 	local moveInput = readInput()
 	local corridor = GameConfig.Corridor
+	local altitudeHold = UserInputService.KeyboardEnabled
+		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+			or UserInputService:IsKeyDown(Enum.KeyCode.RightShift))
+	if altitudeHold then
+		if not altitudeHoldActive then
+			altitudeHoldY = planePos.Y
+		end
+		altitudeHoldActive = true
+		moveInput = Vector3.new(moveInput.X, 0, moveInput.Z)
+	else
+		altitudeHoldActive = false
+		altitudeHoldY = nil
+	end
 
 	-- Boost: charge is earned by kills and spent in a burst of speed.
 	boostHeld = touchBoost or UserInputService:IsKeyDown(keyBindings.Boost)
@@ -2138,11 +2201,15 @@ local function update(dt: number)
 	-- W accelerates along the nose. S cuts thrust and applies stronger drag.
 	local acceleration = FLIGHT_ACCELERATION * (if boosting then 1.18 else 1)
 	planeVelocity += forwardDirection * (throttle * acceleration) * dt
-	planeVelocity += Vector3.new(
-		0,
-		moveInput.Y * acceleration * VERTICAL_CONTROL_MULTIPLIER - GRAVITY,
-		0
-	) * dt
+	if altitudeHold then
+		planeVelocity = Vector3.new(planeVelocity.X, 0, planeVelocity.Z)
+	else
+		planeVelocity += Vector3.new(
+			0,
+			moveInput.Y * acceleration * VERTICAL_CONTROL_MULTIPLIER - GRAVITY,
+			0
+		) * dt
+	end
 
 	local drag = if wasGrounded then GROUND_IDLE_DRAG else AIR_DRAG
 	if throttle > 0.01 and wasGrounded then
@@ -2154,7 +2221,7 @@ local function update(dt: number)
 
 	planeVelocity = Vector3.new(
 		planeVelocity.X * math.exp(-drag * dt),
-		planeVelocity.Y * math.exp(-VERTICAL_DRAG * dt),
+		if altitudeHold then 0 else planeVelocity.Y * math.exp(-VERTICAL_DRAG * dt),
 		planeVelocity.Z * math.exp(-drag * dt)
 	)
 
@@ -2172,6 +2239,9 @@ local function update(dt: number)
 	)
 
 	local nextPosition = planePos + planeVelocity * dt
+	if altitudeHold and altitudeHoldY ~= nil then
+		nextPosition = Vector3.new(nextPosition.X, altitudeHoldY, nextPosition.Z)
+	end
 	local boundaryX = corridor.HalfWidth - BOUNDARY_MARGIN
 	local boundaryY = corridor.MaxHeight - BOUNDARY_MARGIN
 	local hitSide = math.abs(nextPosition.X) >= boundaryX
@@ -2203,17 +2273,19 @@ local function update(dt: number)
 		crashElapsed = 0
 		resetPointerInput()
 		Effects.Explosion(planePos,
-			if hitGround then Color3.fromRGB(255, 145, 70) else Color3.fromRGB(100, 220, 255),
+			if hitGround then Color3.fromRGB(255, 145, 70) else Color3.fromRGB(255, 62, 82),
 			if hitGround then 19 else 15)
 		Effects.Play("Hit", nil, 0.65)
-		State.EmitNotify(
-			if hitGround then "GROUND IMPACT — AIRCRAFT DESTROYED"
-			else "ELECTRICAL BARRIER — " .. string.upper(crashReason) .. " — CRITICAL DAMAGE"
-		)
+		-- Wall/ceiling contact is communicated by the pulsing red screen effect,
+		-- not a text notification. Keep the explicit ground-impact message.
+		if hitGround then
+			State.EmitNotify("GROUND IMPACT — AIRCRAFT DESTROYED")
+		end
 	else
 		planePos = nextPosition
 	end
 
+	updateBoundaryWarningEffect()
 	if not crashing and planePos.Y <= floorY then
 		planePos = Vector3.new(planePos.X, floorY, planePos.Z)
 		if planeVelocity.Y < 0 then
@@ -2405,6 +2477,9 @@ function Flight.SetBinding(action: string, keyCode: Enum.KeyCode): (boolean, str
 	if keyCode == Enum.KeyCode.Unknown or keyCode == Enum.KeyCode.Escape then
 		return false, "That key cannot be assigned"
 	end
+	if keyCode == Enum.KeyCode.LeftShift or keyCode == Enum.KeyCode.RightShift then
+		return false, "Shift is reserved for altitude hold"
+	end
 	for otherAction, otherKey in pairs(keyBindings) do
 		if otherAction ~= action and otherKey == keyCode then
 			return false, "That key is already assigned to " .. otherAction
@@ -2423,7 +2498,7 @@ function Flight.ResetBindings()
 		Descend = Enum.KeyCode.Q,
 		Ascend = Enum.KeyCode.E,
 		Fire = Enum.KeyCode.Space,
-		Boost = Enum.KeyCode.LeftShift,
+		Boost = Enum.KeyCode.LeftControl,
 	}
 end
 
@@ -2493,6 +2568,8 @@ function Flight.StartRun()
 	planeRotation = CFrame.lookAt(planePos, planePos + Vector3.new(0, 0, -1))
 	headingYaw = 0
 	wrongWay = false
+	altitudeHoldActive = false
+	altitudeHoldY = nil
 	grounded = true
 	crashing = false
 	crashElapsed = 0
@@ -2548,6 +2625,7 @@ function Flight.StartRun()
 	buildAllyUnits(stats.Allies or State.Data.Allies)
 
 	hideDefaultBaseplate()
+	ensureBoundaryWarningEffect()
 	hideHangar()
 	hideCharacter()
 	ensureAtmosphere()
@@ -2576,6 +2654,9 @@ function Flight.EndRun(reason: string)
 	end
 
 	running = false
+	altitudeHoldActive = false
+	altitudeHoldY = nil
+	clearBoundaryWarningEffect()
 	resetPointerInput()
 	cameraShake = 0
 
@@ -2796,6 +2877,7 @@ function Flight.Destroy()
 
 	resetPointerInput()
 	clearRunWorld()
+	clearBoundaryWarningEffect()
 	cancelLightingTweens()
 	restoreLightingDefaults()
 	setDefaultControlsEnabled(true)
