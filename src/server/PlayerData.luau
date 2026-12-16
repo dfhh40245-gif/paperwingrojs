@@ -15,18 +15,19 @@ local Stats = require(Shared:WaitForChild("Stats"))
 
 local PlayerData = {}
 
-local SAVE_VERSION = 2
+local SAVE_VERSION = 3
 
 function PlayerData.Default()
 	return {
 		Version = SAVE_VERSION,
 		Coins = 0,
 		Gems = 0,
-		Upgrades = { Damage = 1, Health = 1, Speed = 1, Magnet = 1, Luck = 1 },
+		Upgrades = { Damage = 1, Health = 1, Speed = 1, Magnet = 1, Luck = 1, FireRate = 1 },
 		UnlockedPlanes = { Classic = true },
 		UnlockedWeapons = { Dart = true },
 		UnlockedAllies = {},
 		UnlockedShields = { None = true },
+		UnlockedHangars = { Cardboard = true },
 		Eggs = {},
 		EquippedPlane = "Classic",
 		EquippedCharacter = "Pilot",
@@ -40,6 +41,8 @@ function PlayerData.Default()
 		BestKills = 0,
 		TotalKills = 0,
 		TotalDistance = 0,
+		RebirthDistance = 0,
+		CycleBossesBeaten = {},
 		TotalCoinsEarned = 0,
 		TotalGemsEarned = 0,
 		Runs = 0,
@@ -64,9 +67,12 @@ function PlayerData.UpgradeLevel(data, kind: string): number
 end
 
 function PlayerData.GetLevel(data): number
-	local totalDistance = tonumber(data.TotalDistance) or 0
-	local rebirths = tonumber(data.Rebirths) or 0
-	return 1 + math.floor(totalDistance / 150) + rebirths * 4
+	local cycleDistance = tonumber(data.RebirthDistance) or tonumber(data.TotalDistance) or 0
+	return 1 + math.floor(cycleDistance / 150)
+end
+
+function PlayerData.GetCareerLevel(data): number
+	return 1 + math.floor((tonumber(data.TotalDistance) or 0) / 150)
 end
 
 function PlayerData.GetStats(data, perks)
@@ -78,6 +84,7 @@ function PlayerData.GetStats(data, perks)
 		Allies = data.Allies,
 		Rebirths = data.Rebirths,
 		TotalDistance = data.TotalDistance,
+		RebirthDistance = data.RebirthDistance,
 		Perks = perks,
 	})
 end
@@ -96,8 +103,9 @@ function PlayerData.CanRebirth(data): boolean
 		return true
 	end
 	local beaten = 0
-	if type(data.BossesBeaten) == "table" then
-		for _ in pairs(data.BossesBeaten) do
+	local cycleBosses = if type(data.CycleBossesBeaten) == "table" then data.CycleBossesBeaten else data.BossesBeaten
+	if type(cycleBosses) == "table" then
+		for _ in pairs(cycleBosses) do
 			beaten += 1
 		end
 	end
@@ -129,6 +137,12 @@ function PlayerData.Sanitize(data)
 	clean.BestKills = int(data.BestKills, 0, 1e6)
 	clean.TotalKills = int(data.TotalKills, 0, 1e8)
 	clean.TotalDistance = int(data.TotalDistance, 0, 1e9)
+	clean.RebirthDistance = int(data.RebirthDistance, 0, 1e9)
+	if data.RebirthDistance == nil then
+		-- Preserve the old formula (which added four levels for every rebirth)
+		-- when migrating profiles created before cycle-based level progression.
+		clean.RebirthDistance = clean.TotalDistance + clean.Rebirths * 600
+	end
 	clean.TotalCoinsEarned = int(data.TotalCoinsEarned, 0, 1e12)
 	clean.TotalGemsEarned = int(data.TotalGemsEarned, 0, 1e9)
 	clean.Runs = int(data.Runs, 0, 1e7)
@@ -164,7 +178,21 @@ function PlayerData.Sanitize(data)
 	unlocked(data.UnlockedWeapons, GameConfig.Weapons, clean.UnlockedWeapons, "Dart")
 	unlocked(data.UnlockedAllies, GameConfig.Allies, clean.UnlockedAllies)
 	unlocked(data.UnlockedShields, GameConfig.Shields, clean.UnlockedShields, "None")
+	unlocked(data.UnlockedHangars, GameConfig.Hangars, clean.UnlockedHangars, "Cardboard")
 	unlocked(data.BossesBeaten, { [""] = true }, clean.BossesBeaten)
+
+	-- Preserve the hangar an older profile had already equipped before unlock
+	-- requirements were introduced.
+	if GameConfig.Hangars[data.EquippedHangar] then
+		clean.UnlockedHangars[data.EquippedHangar] = true
+	end
+
+	-- Existing profiles receive hangars already earned by lifetime distance.
+	for hangarId, hangar in pairs(GameConfig.Hangars) do
+		if clean.TotalDistance >= (hangar.UnlockDistance or 0) then
+			clean.UnlockedHangars[hangarId] = true
+		end
+	end
 
 	-- Boss keys are zone ids, not catalogue keys, so validate them directly.
 	if type(data.BossesBeaten) == "table" then
@@ -172,6 +200,14 @@ function PlayerData.Sanitize(data)
 		for zoneId in pairs(data.BossesBeaten) do
 			if GameConfig.GetZoneById(zoneId) then
 				clean.BossesBeaten[zoneId] = true
+			end
+		end
+	end
+	local cycleSource = if type(data.CycleBossesBeaten) == "table" then data.CycleBossesBeaten else data.BossesBeaten
+	if type(cycleSource) == "table" then
+		for zoneId in pairs(cycleSource) do
+			if GameConfig.GetZoneById(zoneId) then
+				clean.CycleBossesBeaten[zoneId] = true
 			end
 		end
 	end
@@ -197,7 +233,7 @@ function PlayerData.Sanitize(data)
 	if GameConfig.Characters[data.EquippedCharacter] then
 		clean.EquippedCharacter = data.EquippedCharacter
 	end
-	if GameConfig.Hangars[data.EquippedHangar] then
+	if GameConfig.Hangars[data.EquippedHangar] and clean.UnlockedHangars[data.EquippedHangar] then
 		clean.EquippedHangar = data.EquippedHangar
 	end
 	if GameConfig.Shields[data.EquippedShield] then
@@ -284,6 +320,7 @@ function PlayerData.Snapshot(data, perks, ownedPasses)
 		UnlockedWeapons = data.UnlockedWeapons,
 		UnlockedAllies = data.UnlockedAllies,
 		UnlockedShields = data.UnlockedShields,
+		UnlockedHangars = data.UnlockedHangars,
 		Eggs = data.Eggs,
 		EquippedPlane = data.EquippedPlane,
 		EquippedWeapon = data.EquippedWeapon,
@@ -297,6 +334,8 @@ function PlayerData.Snapshot(data, perks, ownedPasses)
 		BestKills = data.BestKills,
 		TotalKills = data.TotalKills,
 		TotalDistance = data.TotalDistance,
+		RebirthDistance = data.RebirthDistance,
+		CycleBossesBeaten = data.CycleBossesBeaten,
 		TotalCoinsEarned = data.TotalCoinsEarned,
 		TotalGemsEarned = data.TotalGemsEarned,
 		Runs = data.Runs,
@@ -308,6 +347,7 @@ function PlayerData.Snapshot(data, perks, ownedPasses)
 		Achievements = data.Achievements,
 		CodesRedeemed = data.CodesRedeemed,
 		Level = PlayerData.GetLevel(data),
+		CareerLevel = PlayerData.GetCareerLevel(data),
 		CanRebirth = PlayerData.CanRebirth(data),
 		Day = Quests.UtcDay(),
 		Perks = perks or Monetization.EmptyPerks(),

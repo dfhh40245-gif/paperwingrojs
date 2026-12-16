@@ -69,7 +69,7 @@ function Stats.Compute(data)
 	base.ShieldId = data.EquippedShield or "None"
 	base.Allies = data.Allies or {}
 	base.Pets = data.Allies or {}
-	base.Level = 1 + math.floor((tonumber(data.TotalDistance) or 0) / 150) + rebirths * 4
+	base.Level = 1 + math.floor((tonumber(data.RebirthDistance) or tonumber(data.TotalDistance) or 0) / 150)
 	base.UpgradeLevels = levels
 
 	return base

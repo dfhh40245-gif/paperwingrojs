@@ -30,6 +30,7 @@ local Utility = require(Shared:WaitForChild("Utility"))
 local State = require(script.Parent:WaitForChild("State"))
 local Flight = require(script.Parent:WaitForChild("Flight"))
 local Effects = require(script.Parent:WaitForChild("Effects"))
+local PlaneBuilder = require(script.Parent:WaitForChild("PlaneBuilder"))
 
 local UI = {}
 
@@ -292,8 +293,10 @@ local function buildHud()
 	-- Escape hatch so a run can be banked instead of waiting to die.
 	button(hud, {
 		Name = "EndRun",
-		Position = UDim2.new(0, 16, 0, 14),
-		Size = UDim2.new(0, 112, 0, 40),
+		AnchorPoint = Vector2.new(1, 0),
+		-- Keep clear of Roblox's top-bar buttons and the wallet plate.
+		Position = UDim2.new(1, -14, 0, 100),
+		Size = UDim2.new(0, 126, 0, 42),
 		Text = "END RUN",
 		TextSize = 13,
 		BackgroundColor3 = C.Coral,
@@ -470,7 +473,7 @@ local function buildHud()
 		Name = "Hint",
 		Position = UDim2.new(0, 8, 0, 20),
 		Size = UDim2.new(1, -16, 0, 18),
-		Text = "BOOST  SHIFT",
+		Text = "BOOST  LEFT CTRL",
 		Font = FONT,
 		TextSize = 11,
 		TextColor3 = C.White,
@@ -863,7 +866,7 @@ end)
 			UI.OpenCodes()
 		end },
 		{ Name = "Rebirth", Label = "REBIRTH", Color = C.Coral, Action = function()
-			Remotes.Get(Remotes.Rebirth):FireServer()
+			UI.OpenRebirth()
 		end },
 		{ Name = "Settings", Label = "SETTINGS", Color = C.InkSoft, Action = function()
 			UI.OpenSettings()
@@ -885,7 +888,7 @@ end)
 		Name = "Controls",
 		Position = UDim2.new(0, 40, 1, -26),
 		Size = UDim2.new(0, 560, 0, 22),
-		Text = "WASD MOVE  •  Q/E ALTITUDE  •  MOUSE AIM + HOLD TO FIRE  •  SHIFT BOOST",
+		Text = "WASD MOVE  •  Q/E ALTITUDE  •  MOUSE AIM + HOLD TO FIRE  •  LEFT CTRL BOOST",
 		Font = FONT,
 		TextSize = 12,
 		TextColor3 = C.White,
@@ -897,12 +900,106 @@ end
 -- ------------------------------------------------------------------ shop ---
 local renderers = {}
 
-local function addRow(titleText: string, descText: string, actionText: string, color: Color3, enabled: boolean, onClick)
+local function buildEggModel(eggId: string): Model
+	local eggConfig = GameConfig.Eggs[eggId] or GameConfig.Eggs.Common
+	local model = Instance.new("Model")
+	model.Name = "EggPreview_" .. tostring(eggId)
+
+	local body = Instance.new("Part")
+	body.Name = "Egg"
+	body.Size = Vector3.new(3.2, 4.4, 3.2)
+	body.CFrame = CFrame.Angles(math.pi, 0, 0)
+	body.Color = eggConfig.Color or C.Grape
+	body.Material = Enum.Material.SmoothPlastic
+	body.Anchored = true
+	body.CanCollide = false
+	body.Parent = model
+
+	local mesh = Instance.new("SpecialMesh")
+	mesh.MeshType = Enum.MeshType.Head
+	mesh.Scale = Vector3.new(1, 1.38, 1)
+	mesh.Parent = body
+
+	local shine = Instance.new("Part")
+	shine.Name = "EggShine"
+	shine.Size = Vector3.new(0.28, 1.55, 0.18)
+	shine.CFrame = body.CFrame * CFrame.new(-0.72, 0.45, -1.12) * CFrame.Angles(0, 0, math.rad(18))
+	shine.Color = Color3.new(1, 1, 1)
+	shine.Material = Enum.Material.Neon
+	shine.Transparency = 0.2
+	shine.Anchored = true
+	shine.CanCollide = false
+	shine.Parent = model
+
+	model.PrimaryPart = body
+	return model
+end
+
+local function addViewportPreview(parent: Instance, kind: string, itemId: string)
+	local viewport = new("ViewportFrame", {
+		Name = "Preview",
+		Position = UDim2.new(0, 12, 0, 9),
+		Size = UDim2.new(0, 94, 0, 78),
+		BackgroundColor3 = C.PaperDim,
+		BorderSizePixel = 0,
+		Ambient = Color3.fromRGB(190, 190, 190),
+		LightColor = Color3.new(1, 1, 1),
+		LightDirection = Vector3.new(-1, -1, -1),
+	}, parent)
+	corner(viewport, 12)
+	outline(viewport, C.Ink, 1, 0.72)
+
+	local world = new("WorldModel", { Name = "PreviewWorld" }, viewport)
+	local model: Model? = nil
+	if kind == "plane" then
+		model = PlaneBuilder.BuildPlane(itemId)
+	elseif kind == "pet" then
+		model = PlaneBuilder.BuildAlly(itemId)
+	elseif kind == "egg" then
+		model = buildEggModel(itemId)
+	end
+	if not model then
+		return
+	end
+	model.Parent = world
+
+	local boundsCFrame, boundsSize = model:GetBoundingBox()
+	local target = Vector3.new(0, math.max(0, boundsSize.Y * 0.08), 0)
+	model:PivotTo(CFrame.new(-boundsCFrame.Position) * model:GetPivot())
+
+	local camera = Instance.new("Camera")
+	local extent = math.max(boundsSize.X, boundsSize.Y, boundsSize.Z, 2)
+	local distance = extent * (if kind == "plane" then 2.7 else 2.15)
+	camera.CFrame = CFrame.lookAt(
+		target + Vector3.new(distance * 0.65, distance * 0.32, distance),
+		target
+	)
+	camera.FieldOfView = 36
+	camera.Parent = viewport
+	viewport.CurrentCamera = camera
+end
+
+local function addRow(
+	titleText: string,
+	descText: string,
+	actionText: string,
+	color: Color3,
+	enabled: boolean,
+	onClick,
+	previewKind: string?,
+	previewId: string?
+)
+	local hasPreview = previewKind ~= nil and previewId ~= nil
 	local row = card(shopContent, {
 		Name = titleText,
-		Size = UDim2.new(1, -12, 0, 84),
+		Size = UDim2.new(1, -12, 0, if hasPreview then 96 else 84),
 		BackgroundColor3 = C.Paper,
 	})
+	if hasPreview then
+		addViewportPreview(row, previewKind :: string, previewId :: string)
+	end
+	local textLeft = if hasPreview then 120 else 20
+	local textWidth = if hasPreview then -310 else -210
 	local stripe = new("Frame", {
 		Name = "Stripe",
 		Size = UDim2.new(0, 8, 1, 0),
@@ -912,8 +1009,8 @@ local function addRow(titleText: string, descText: string, actionText: string, c
 	corner(stripe, 6)
 	text(row, {
 		Name = "Title",
-		Position = UDim2.new(0, 20, 0, 8),
-		Size = UDim2.new(1, -210, 0, 28),
+		Position = UDim2.new(0, textLeft, 0, 8),
+		Size = UDim2.new(1, textWidth, 0, 28),
 		Text = titleText,
 		Font = FONT,
 		TextSize = 18,
@@ -921,8 +1018,8 @@ local function addRow(titleText: string, descText: string, actionText: string, c
 	})
 	text(row, {
 		Name = "Desc",
-		Position = UDim2.new(0, 20, 0, 38),
-		Size = UDim2.new(1, -210, 0, 38),
+		Position = UDim2.new(0, textLeft, 0, 38),
+		Size = UDim2.new(1, textWidth, 0, 48),
 		Text = descText,
 		Font = FONT_REG,
 		TextSize = 13,
@@ -1003,9 +1100,9 @@ renderers.Planes = function()
 			actionText = "BUY  " .. plane.Cost .. " GEMS"
 			enabled = State.Gems() >= plane.Cost
 		end
-		addRow(plane.Name, string.format("%s   SPD %.2f • HP %.2f • DMG %.2f", plane.Desc, plane.SpeedMult, plane.HealthMult, plane.DamageMult), actionText, plane.Color, enabled, function()
+		addRow(plane.Name, string.format("%s   SPD %.2f • HP %.2f • DMG %.2f   •   UNLOCK LV %d", plane.Desc, plane.SpeedMult, plane.HealthMult, plane.DamageMult, plane.UnlockLevel or 1), actionText, plane.Color, enabled, function()
 			Remotes.Get(Remotes.Purchase):FireServer({ Action = "plane", Id = id })
-		end)
+		end, "plane", id)
 	end
 end
 
@@ -1054,19 +1151,23 @@ renderers.Pets = function()
 		local equipped = table.find(State.Data.Allies, id) ~= nil
 		local actionText
 		local enabled = true
+		local levelOk = State.Level() >= (ally.UnlockLevel or 0)
 		if equipped then
 			actionText = "IN SQUAD"
 			enabled = false
 		elseif owned then
 			actionText = "ADD TO SQUAD"
 			enabled = #State.Data.Allies < limit
+		elseif not levelOk then
+			actionText = "LEVEL " .. tostring(ally.UnlockLevel or 1)
+			enabled = false
 		else
 			actionText = "BUY  " .. ally.Cost .. " GEMS"
 			enabled = State.Gems() >= ally.Cost and #State.Data.Allies < limit
 		end
-		addRow(ally.Name, string.format("%s   DMG %d • RATE %.1fs%s", ally.Desc, ally.Damage, ally.FireInterval, ally.Splash and " • SPLASH" or ""), actionText, ally.Color, enabled, function()
+		addRow(ally.Name, string.format("%s   DMG %d • RATE %.1fs%s • LV %d", ally.Desc, ally.Damage, ally.FireInterval, ally.Splash and " • SPLASH" or "", ally.UnlockLevel or 1), actionText, ally.Color, enabled, function()
 			Remotes.Get(Remotes.Purchase):FireServer({ Action = "ally", Id = id })
-		end)
+		end, "pet", id)
 	end
 	text(shopContent, {
 		Name = "SquadInfo",
@@ -1128,20 +1229,26 @@ local function playEggHatch(eggId: string, resultMessage: string?)
 		BackgroundTransparency = 1, Text = "EGG HATCHING",
 		TextColor3 = C.White, Font = FONT, TextSize = 27, ZIndex = 82,
 	}, overlay)
-	local egg = new("Frame", {
-		Name = "Egg", AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.49), Size = UDim2.fromOffset(94, 124),
-		BackgroundColor3 = eggColor, BorderSizePixel = 0, ZIndex = 83,
+	local egg = new("ViewportFrame", {
+		Name = "Egg",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.49),
+		Size = UDim2.fromOffset(180, 190),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Ambient = Color3.fromRGB(190, 190, 190),
+		LightColor = Color3.new(1, 1, 1),
+		LightDirection = Vector3.new(-1, -1, -1),
+		ZIndex = 83,
 	}, overlay)
-	corner(egg, 48)
-	outline(egg, C.White, 4, 0.05)
-	gradient(egg, eggColor:Lerp(C.White, 0.28), eggColor:Lerp(C.Ink, 0.12), 90)
-	local shine = new("Frame", {
-		Name = "Shine", Position = UDim2.new(0, 16, 0, 18),
-		Size = UDim2.new(0, 13, 0, 40), BackgroundColor3 = C.White,
-		BackgroundTransparency = 0.18, BorderSizePixel = 0, Rotation = 20, ZIndex = 84,
-	}, egg)
-	corner(shine, 12)
+	local world = new("WorldModel", { Name = "EggWorld" }, egg)
+	local eggModel = buildEggModel(eggId)
+	eggModel.Parent = world
+	local _, eggBounds = eggModel:GetBoundingBox()
+	local eggCamera = Instance.new("Camera")
+	eggCamera.CFrame = CFrame.lookAt(Vector3.new(0, 1.1, math.max(8, eggBounds.Y * 2.1)), Vector3.zero)
+	eggCamera.Parent = egg
+	egg.CurrentCamera = eggCamera
 	local subtitle = new("TextLabel", {
 		Name = "Subtitle", AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.72), Size = UDim2.new(0.85, 0, 0, 34),
@@ -1157,13 +1264,27 @@ local function playEggHatch(eggId: string, resultMessage: string?)
 
 	TweenService:Create(egg,
 		TweenInfo.new(0.38, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, 2, true),
-		{ Size = UDim2.fromOffset(110, 142) }):Play()
+		{ Size = UDim2.fromOffset(204, 214) }):Play()
+
+	local spinStarted = os.clock()
+	local spinConnection: RBXScriptConnection? = nil
+	spinConnection = RunService.RenderStepped:Connect(function()
+		if not egg.Parent or not eggModel.Parent then
+			if spinConnection then spinConnection:Disconnect() end
+			return
+		end
+		local elapsed = os.clock() - spinStarted
+		local wobble = math.sin(elapsed * 12) * math.rad(13)
+		eggModel:PivotTo(CFrame.new(0, math.sin(elapsed * 7) * 0.12, 0)
+			* CFrame.Angles(wobble, elapsed * 2.5, math.sin(elapsed * 10) * math.rad(7)))
+	end)
 
 	task.spawn(function()
 		for _ = 1, 5 do
 			if not egg.Parent then return end
-			for _, angle in ipairs({ -13, 13, -9, 9, 0 }) do
-				TweenService:Create(egg, TweenInfo.new(0.075, Enum.EasingStyle.Quad), { Rotation = angle }):Play()
+			for _, angle in ipairs({ -10, 10, -7, 7, 0 }) do
+				TweenService:Create(egg, TweenInfo.new(0.075, Enum.EasingStyle.Quad),
+					{ Rotation = angle }):Play()
 				task.wait(0.075)
 			end
 		end
@@ -1171,6 +1292,10 @@ local function playEggHatch(eggId: string, resultMessage: string?)
 
 	task.delay(1.55, function()
 		if not overlay.Parent then return end
+		if spinConnection then
+			spinConnection:Disconnect()
+			spinConnection = nil
+		end
 		title.Text = "NEW COMPANION!"
 		subtitle.Text = "ADDED TO YOUR COLLECTION"
 		egg.Visible = false
@@ -1189,38 +1314,60 @@ local function playEggHatch(eggId: string, resultMessage: string?)
 end
 
 renderers.Eggs = function()
-	local ids = {}
-	for id in pairs(GameConfig.Eggs) do
-		table.insert(ids, id)
-	end
-	table.sort(ids)
-	for _, id in ipairs(ids) do
+	local order = GameConfig.EggOrder or { "Common", "Rare", "Legendary", "Mythic" }
+	for _, id in ipairs(order) do
 		local egg = GameConfig.Eggs[id]
-		addRow(egg.Name, "HATCH A RANDOM PET  •  LUCK IMPROVES THE ODDS", "HATCH  " .. egg.Cost .. " GEMS", egg.Color or C.Grape, State.Gems() >= egg.Cost, function()
-			if pendingEggId then
-				toast("AN EGG IS ALREADY HATCHING")
-				return
+		if egg then
+			local odds = {}
+			for _, petId in ipairs(egg.Pets) do
+				local pet = GameConfig.Allies[petId]
+				local chance = tonumber(egg.Odds and egg.Odds[petId]) or (100 / #egg.Pets)
+				table.insert(odds, string.format("%s %d%%", pet and pet.Name or petId, math.floor(chance + 0.5)))
 			end
-			pendingEggId = id
-			Remotes.Get(Remotes.Purchase):FireServer({ Action = "egg", Id = id })
-		end)
+			local unlockLevel = egg.UnlockLevel or 1
+			local unlocked = State.Level() >= unlockLevel
+			local description = string.format(
+				"ROLL FOR A COMPANION  •  %s  •  LUCK BOOSTS THE RAREST DROP",
+				table.concat(odds, " / ")
+			)
+			if not unlocked then
+				description ..= string.format("  •  UNLOCKS AT LEVEL %d", unlockLevel)
+			end
+			local actionText = if unlocked then ("ROLL  " .. egg.Cost .. " GEMS") else ("LEVEL " .. unlockLevel)
+			addRow(egg.Name, description, actionText, egg.Color or C.Grape,
+				unlocked and State.Gems() >= egg.Cost, function()
+					if pendingEggId then
+						toast("AN EGG IS ALREADY ROLLING")
+						return
+					end
+					pendingEggId = id
+					Remotes.Get(Remotes.Purchase):FireServer({ Action = "egg", Id = id })
+				end, "egg", id)
+		end
 	end
 end
 
 renderers.Hangars = function()
+	local unlockedHangars = State.Data.UnlockedHangars or { Cardboard = true }
+	local lifetimeDistance = tonumber(State.Data.TotalDistance) or 0
 	for _, id in ipairs(GameConfig.HangarOrder) do
 		local hangar = GameConfig.Hangars[id]
+		local unlocked = unlockedHangars[id] == true or id == "Cardboard"
 		local equipped = State.Data.EquippedHangar == id
-		addRow(
-			hangar.Name,
-			string.format("%s  •  FEATURED EGG: %s  •  HOME ZONE: %s", hangar.Tagline, hangar.Egg, hangar.Zone),
-			if equipped then "EQUIPPED" else "MAKE HOME",
-			hangar.Accent or C.Grape,
-			not equipped,
-			function()
+		local requiredDistance = hangar.UnlockDistance or 0
+		local description = string.format("%s  •  FEATURED EGG: %s  •  HOME ZONE: %s",
+			hangar.Tagline, hangar.Egg, hangar.Zone)
+		local actionText = if equipped then "EQUIPPED"
+			elseif unlocked then "MAKE HOME"
+			else "LOCKED  " .. fmt(requiredDistance) .. " M"
+		if not unlocked then
+			description ..= string.format("  •  CAREER DISTANCE %s / %s M",
+				fmt(lifetimeDistance), fmt(requiredDistance))
+		end
+		addRow(hangar.Name, description, actionText,
+			hangar.Accent or C.Grape, unlocked and not equipped, function()
 				Remotes.Get(Remotes.Purchase):FireServer({ Action = "hangar", Id = id })
-			end
-		)
+			end)
 	end
 end
 
@@ -1399,7 +1546,7 @@ local function buildResults()
 		Name = "Results",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.new(0, 480, 0, 430),
+		Size = UDim2.new(0, 480, 0, 500),
 		BackgroundColor3 = C.Paper,
 		Visible = false,
 	})
@@ -1443,8 +1590,8 @@ local function buildResults()
 
 	local again = button(resultsFrame, {
 		Name = "Again",
-		Position = UDim2.new(0, 20, 1, -78),
-		Size = UDim2.new(0, 205, 0, 56),
+		Position = UDim2.new(0, 20, 1, -124),
+		Size = UDim2.new(0, 205, 0, 52),
 		Text = "FLY AGAIN",
 		TextSize = 20,
 		BackgroundColor3 = C.Mint,
@@ -1455,8 +1602,8 @@ local function buildResults()
 
 	local shop = button(resultsFrame, {
 		Name = "Shop",
-		Position = UDim2.new(1, -225, 1, -78),
-		Size = UDim2.new(0, 205, 0, 56),
+		Position = UDim2.new(1, -225, 1, -124),
+		Size = UDim2.new(0, 205, 0, 52),
 		Text = "UPGRADE",
 		TextSize = 20,
 		BackgroundColor3 = C.Sky,
@@ -1464,6 +1611,19 @@ local function buildResults()
 		UI.CloseResults()
 		menu.Visible = true
 		UI.OpenShop()
+	end)
+
+	button(resultsFrame, {
+		Name = "BackToHangar",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -58),
+		Size = UDim2.new(0, 280, 0, 46),
+		Text = "BACK TO HANGAR",
+		TextSize = 18,
+		BackgroundColor3 = C.Coral,
+	}, function()
+		UI.CloseResults()
+		Flight.RefreshHangar()
 	end)
 
 	resultsRefs.subtitle = text(resultsFrame, {
@@ -1667,7 +1827,9 @@ local function updateResults(result)
 	if result.Boss then
 		resultsRefs.subtitle.Text = "BOSS DEFEATED  •  " .. tostring(result.Boss.Name)
 	else
-		resultsRefs.subtitle.Text = if result.Reason == "death" then "SHOT DOWN  •  TRY AGAIN" else "RUN COMPLETE"
+		resultsRefs.subtitle.Text = if result.Reason == "death" then "SHOT DOWN  •  TRY AGAIN"
+			elseif result.Reason == "quit" then "FLIGHT BANKED  •  REWARDS SAVED"
+			else "RUN COMPLETE"
 	end
 end
 
@@ -1704,7 +1866,8 @@ function UI.RefreshTop()
 		for _ in pairs(data.BossesBeaten or {}) do
 			bossCount += 1
 		end
-		menuRefs.stats.Text = string.format("PETS %d  •  BOSSES %d  •  FLIGHTS %d", petCount, bossCount, tonumber(data.Runs) or 0)
+		menuRefs.stats.Text = string.format("PETS %d  •  BOSSES %d  •  FLIGHTS %d  •  REBIRTHS %d",
+			petCount, bossCount, tonumber(data.Runs) or 0, tonumber(data.Rebirths) or 0)
 	end
 	if menuRefs.event then
 		local event = data.Event
@@ -1716,7 +1879,10 @@ function UI.RefreshTop()
 		end
 	end
 	if menuRefs.Rebirth then
-		menuRefs.Rebirth.Visible = data.CanRebirth == true
+		menuRefs.Rebirth.Visible = true
+		menuRefs.Rebirth.Text = if data.CanRebirth == true then "REBIRTH READY"
+			else string.format("REBIRTH  %d/%d", State.Level(), GameConfig.Rebirth.RequiredLevel)
+		menuRefs.Rebirth.BackgroundColor3 = if data.CanRebirth == true then C.Coral else C.InkSoft
 	end
 end
 
@@ -1938,6 +2104,120 @@ function UI.OpenSettings()
 	end)
 end
 
+function UI.OpenRebirth()
+	local data = State.Data
+	if not data then
+		return
+	end
+	local cycleBosses = data.CycleBossesBeaten or {}
+	local bossCount = 0
+	for _ in pairs(cycleBosses) do
+		bossCount += 1
+	end
+	local requiredLevel = GameConfig.Rebirth.RequiredLevel
+	local canRebirth = data.CanRebirth == true
+	openModal("REBIRTH", function(parent)
+		local heading = card(parent, {
+			Name = "RebirthSummary",
+			Size = UDim2.new(1, -12, 0, 106),
+			BackgroundColor3 = C.Ink,
+		})
+		text(heading, {
+			Name = "Current",
+			Position = UDim2.new(0, 16, 0, 10),
+			Size = UDim2.new(1, -32, 0, 28),
+			Text = string.format("REBIRTH %d  →  %d", data.Rebirths or 0, (data.Rebirths or 0) + 1),
+			Font = FONT,
+			TextSize = 22,
+			TextColor3 = C.Sun,
+		})
+		text(heading, {
+			Name = "Requirement",
+			Position = UDim2.new(0, 16, 0, 48),
+			Size = UDim2.new(1, -32, 0, 42),
+			Text = string.format("LEVEL %d / %d  OR  DEFEAT %d BOSSES THIS CYCLE (%d / %d)",
+				State.Level(), requiredLevel, GameConfig.Rebirth.AltBossCount, bossCount, GameConfig.Rebirth.AltBossCount),
+			Font = FONT_BOLD,
+			TextSize = 12,
+			TextColor3 = C.White,
+			TextWrapped = true,
+		})
+
+		local benefits = card(parent, {
+			Name = "PermanentBonuses",
+			Size = UDim2.new(1, -12, 0, 94),
+			BackgroundColor3 = Color3.fromRGB(226, 246, 232),
+		})
+		text(benefits, {
+			Name = "Heading",
+			Position = UDim2.new(0, 14, 0, 8),
+			Size = UDim2.new(1, -28, 0, 22),
+			Text = "PERMANENT BONUS",
+			Font = FONT,
+			TextSize = 15,
+			TextColor3 = C.Ink,
+		})
+		text(benefits, {
+			Name = "Values",
+			Position = UDim2.new(0, 14, 0, 34),
+			Size = UDim2.new(1, -28, 0, 48),
+			Text = string.format("+%d%% DAMAGE  •  +%d%% HEALTH  •  +%d%% COINS  •  +10%% GEMS",
+				math.floor(GameConfig.Rebirth.DamageBonus * 100),
+				math.floor(GameConfig.Rebirth.HealthBonus * 100),
+				math.floor(GameConfig.Rebirth.CoinBonus * 100)),
+			Font = FONT_BOLD,
+			TextSize = 13,
+			TextColor3 = C.InkSoft,
+			TextWrapped = true,
+		})
+
+		local reset = card(parent, {
+			Name = "ResetInfo",
+			Size = UDim2.new(1, -12, 0, 104),
+			BackgroundColor3 = C.PaperDim,
+		})
+		text(reset, {
+			Name = "Reset",
+			Position = UDim2.new(0, 14, 0, 8),
+			Size = UDim2.new(1, -28, 0, 42),
+			Text = "RESET: coins, current-cycle level, flight upgrades and this cycle's boss requirement.",
+			Font = FONT_BOLD,
+			TextSize = 13,
+			TextColor3 = C.Coral,
+			TextWrapped = true,
+			TextYAlignment = Enum.TextYAlignment.Top,
+		})
+		text(reset, {
+			Name = "Keep",
+			Position = UDim2.new(0, 14, 0, 53),
+			Size = UDim2.new(1, -28, 0, 44),
+			Text = "KEEP: gems, planes, pets, eggs, weapons, shields, hangars, prestige and lifetime records.",
+			Font = FONT_BOLD,
+			TextSize = 12,
+			TextColor3 = C.Ink,
+			TextWrapped = true,
+			TextYAlignment = Enum.TextYAlignment.Top,
+		})
+
+		local confirm = button(parent, {
+			Name = "ConfirmRebirth",
+			Size = UDim2.new(1, -12, 0, 52),
+			Text = if canRebirth then "CONFIRM REBIRTH" else "NOT READY YET",
+			TextSize = 18,
+			BackgroundColor3 = C.Coral,
+		}, function()
+			if not canRebirth then
+				return
+			end
+			Remotes.Get(Remotes.Rebirth):FireServer()
+			UI.CloseModal()
+		end)
+		if not canRebirth then
+			setDisabled(confirm, true)
+		end
+	end)
+end
+
 function UI.OpenCodes()
 	openModal("REDEEM A CODE", function(parent)
 		local box = new("TextBox", {
@@ -2139,6 +2419,12 @@ function UI.SelfTest(): string
 	check("closeSettings", function()
 		UI.CloseModal()
 	end)
+	check("rebirth", function()
+		UI.OpenRebirth()
+	end)
+	check("closeRebirth", function()
+		UI.CloseModal()
+	end)
 	check("leaderboard", function()
 		UI.OpenLeaderboard()
 	end)
@@ -2239,8 +2525,8 @@ end)
 		end
 	end)
 
-	Remotes.Get(Remotes.ShopSync).OnClientEvent:Connect(function(success, message)
-		local completedEggId = pendingEggId
+	Remotes.Get(Remotes.ShopSync).OnClientEvent:Connect(function(success, message, serverEggId)
+		local completedEggId = if type(serverEggId) == "string" then serverEggId else pendingEggId
 		pendingEggId = nil
 		if success then
 			Effects.Play("Upgrade", nil, 0.4)

@@ -85,6 +85,16 @@ local function markDirty(player: Player)
 	dirty[player] = true
 end
 
+local function unlockCareerHangars(player: Player, data)
+	for hangarId, hangar in pairs(GameConfig.Hangars) do
+		if not data.UnlockedHangars[hangarId]
+			and (tonumber(data.TotalDistance) or 0) >= (hangar.UnlockDistance or 0) then
+			data.UnlockedHangars[hangarId] = true
+			notify(player, "NEW HANGAR UNLOCKED: " .. hangar.Name)
+		end
+	end
+end
+
 local function saveNow(player: Player)
 	local data = dataByPlayer[player]
 	if not data then
@@ -247,6 +257,7 @@ local function handleRunResult(player: Player, payload: any)
 	data.Gems += gems
 	data.TotalKills += kills
 	data.TotalDistance += distance
+	data.RebirthDistance = (tonumber(data.RebirthDistance) or 0) + distance
 	data.TotalCoinsEarned += coins
 	data.TotalGemsEarned += gems
 	data.Runs += 1
@@ -254,7 +265,9 @@ local function handleRunResult(player: Player, payload: any)
 	data.BestKills = math.max(data.BestKills, kills)
 	if bossZone then
 		data.BossesBeaten[bossZone] = true
+		data.CycleBossesBeaten[bossZone] = true
 	end
+	unlockCareerHangars(player, data)
 
 	addQuestProgress(data, "Kills", kills)
 	addQuestProgress(data, "Distance", distance)
@@ -433,6 +446,10 @@ local function handleAlly(player: Player, data, id: string, perks, result)
 		result.message = "Squad is full"
 		return
 	end
+	if PlayerData.GetLevel(data) < (ally.UnlockLevel or 0) then
+		result.message = "Reach level " .. tostring(ally.UnlockLevel)
+		return
+	end
 	if data.Gems < ally.Cost then
 		result.message = "Not enough gems"
 		return
@@ -449,6 +466,10 @@ local function handleEgg(player: Player, data, id: string, perks, result)
 		result.message = "Unknown egg"
 		return
 	end
+	if PlayerData.GetLevel(data) < (egg.UnlockLevel or 1) then
+		result.message = "Reach level " .. tostring(egg.UnlockLevel or 1) .. " to unlock this egg"
+		return
+	end
 	if data.Gems < egg.Cost then
 		result.message = "Not enough gems"
 		return
@@ -461,10 +482,26 @@ local function handleEgg(player: Player, data, id: string, perks, result)
 	data.Gems -= egg.Cost
 	local luck = 1 + ((perks.LuckMult or 1) - 1) + (data.Upgrades.Luck - 1) * GameConfig.Upgrades.Luck.PerLevel
 
-	-- The last entry in each egg's pool is the rare one; luck biases toward it.
-	local index = math.random(1, #egg.Pets)
-	if luck > 1 and math.random() < math.min(0.6, (luck - 1) * 0.35) then
-		index = #egg.Pets
+	-- Weighted server-side roll. Luck improves the final (rarest) entry without
+	-- making the result predictable or allowing the client to choose a pet.
+	local weights = {}
+	local totalWeight = 0
+	for index, candidateId in ipairs(egg.Pets) do
+		local baseWeight = tonumber(egg.Odds and egg.Odds[candidateId]) or (100 / #egg.Pets)
+		local luckFactor = if index == #egg.Pets then math.max(1, luck) else 1
+		local weight = math.max(0.01, baseWeight * luckFactor)
+		weights[index] = weight
+		totalWeight += weight
+	end
+	local roll = math.random() * totalWeight
+	local runningWeight = 0
+	local index = #egg.Pets
+	for candidateIndex, weight in ipairs(weights) do
+		runningWeight += weight
+		if roll <= runningWeight then
+			index = candidateIndex
+			break
+		end
 	end
 	local petId = egg.Pets[index]
 	local petName = GameConfig.Allies[petId] and GameConfig.Allies[petId].Name or petId
@@ -483,6 +520,7 @@ local function handleEgg(player: Player, data, id: string, perks, result)
 		result.message = "Hatched " .. petName .. " (squad full)"
 	end
 	result.success = true
+	result.eggId = id
 end
 
 local function handlePrestige(data, id: string, result)
@@ -532,13 +570,16 @@ local function handlePurchase(player: Player, payload: any)
 	elseif action == "prestige" then
 		handlePrestige(data, tostring(id), result)
 	elseif action == "hangar" then
-		local hangar = GameConfig.Hangars[tostring(id)]
-		if hangar then
-			data.EquippedHangar = tostring(id)
+		local hangarId = tostring(id)
+		local hangar = GameConfig.Hangars[hangarId]
+		if not hangar then
+			result.message = "Unknown hangar"
+		elseif not data.UnlockedHangars[hangarId] then
+			result.message = "Fly " .. tostring(hangar.UnlockDistance or 0) .. " m to unlock this hangar"
+		else
+			data.EquippedHangar = hangarId
 			result.success = true
 			result.message = "Home set to " .. hangar.Name
-		else
-			result.message = "Unknown hangar"
 		end
 	elseif action == "removeAlly" then
 		for index, equipped in ipairs(data.Allies) do
@@ -558,7 +599,7 @@ local function handlePurchase(player: Player, payload: any)
 	end
 
 	if remotes.ShopSync then
-		remotes.ShopSync:FireClient(player, result.success, result.message)
+		remotes.ShopSync:FireClient(player, result.success, result.message, result.eggId)
 	end
 end
 
@@ -575,8 +616,18 @@ local function handleRebirth(player: Player)
 		return
 	end
 
+	local activeRun = runByPlayer[player]
+	if activeRun and activeRun.active then
+		if remotes.ShopSync then
+			remotes.ShopSync:FireClient(player, false, "Finish your flight before rebirthing")
+		end
+		return
+	end
+
 	data.Coins = 0
-	data.Upgrades = { Damage = 1, Health = 1, Speed = 1, Magnet = 1, Luck = 1 }
+	data.Upgrades = { Damage = 1, Health = 1, Speed = 1, Magnet = 1, Luck = 1, FireRate = 1 }
+	data.RebirthDistance = 0
+	data.CycleBossesBeaten = {}
 	data.Rebirths += 1
 
 	checkAchievements(player, data)

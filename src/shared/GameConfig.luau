@@ -446,6 +446,8 @@ GameConfig.Bosses = {
 GameConfig.Hangars = {
 	Cardboard = {
 		Name = "CARDBOARD HANGAR",
+		UnlockLevel = 1,
+		UnlockDistance = 0,
 		Tagline = "HOME OF EVERY PAPER PILOT",
 		Floor = Color3.fromRGB(176, 136, 92),
 		Wall = Color3.fromRGB(204, 166, 116),
@@ -457,6 +459,8 @@ GameConfig.Hangars = {
 	},
 	Ember = {
 		Name = "EMBER HANGAR",
+		UnlockLevel = 47,
+		UnlockDistance = 7000,
 		Tagline = "WHERE PAPER LEARNS TO BURN",
 		Floor = Color3.fromRGB(62, 42, 44),
 		Wall = Color3.fromRGB(112, 58, 48),
@@ -468,6 +472,8 @@ GameConfig.Hangars = {
 	},
 	Flash = {
 		Name = "FLASH HANGAR",
+		UnlockLevel = 74,
+		UnlockDistance = 11000,
 		Tagline = "FAST PLANES, BRIGHT LIGHTS",
 		Floor = Color3.fromRGB(62, 74, 94),
 		Wall = Color3.fromRGB(104, 132, 172),
@@ -479,6 +485,8 @@ GameConfig.Hangars = {
 	},
 	Tide = {
 		Name = "TIDE HANGAR",
+		UnlockLevel = 24,
+		UnlockDistance = 3500,
 		Tagline = "A HARBOR FOR WINGED THINGS",
 		Floor = Color3.fromRGB(40, 92, 112),
 		Wall = Color3.fromRGB(78, 148, 168),
@@ -490,6 +498,8 @@ GameConfig.Hangars = {
 	},
 	Void = {
 		Name = "VOID HANGAR",
+		UnlockLevel = 107,
+		UnlockDistance = 16000,
 		Tagline = "PARKED BETWEEN THE STARS",
 		Floor = Color3.fromRGB(34, 28, 56),
 		Wall = Color3.fromRGB(66, 52, 100),
@@ -501,6 +511,8 @@ GameConfig.Hangars = {
 	},
 	Umbra = {
 		Name = "UMBRA HANGAR",
+		UnlockLevel = 9,
+		UnlockDistance = 1200,
 		Tagline = "THE QUIET HOME OF SHADOWS",
 		Floor = Color3.fromRGB(30, 30, 38),
 		Wall = Color3.fromRGB(58, 58, 70),
@@ -511,7 +523,7 @@ GameConfig.Hangars = {
 		Zone = "Notebook Canyon",
 	},
 }
-GameConfig.HangarOrder = { "Cardboard", "Ember", "Flash", "Tide", "Void", "Umbra" }
+GameConfig.HangarOrder = { "Cardboard", "Umbra", "Tide", "Ember", "Flash", "Void" }
 
 -- Upgrades ------------------------------------------------------------------
 -- cost(level) = BaseCost * Growth ^ (level - 1)
@@ -707,6 +719,7 @@ GameConfig.Weapons = {
 GameConfig.Allies = {
 	Bird = {
 		Name = "Origami Bird",
+		UnlockLevel = 1,
 		Damage = 6,
 		FireInterval = 0.7,
 		Cost = 60,
@@ -715,6 +728,7 @@ GameConfig.Allies = {
 	},
 	Wingman = {
 		Name = "Wingman Plane",
+		UnlockLevel = 4,
 		Damage = 9,
 		FireInterval = 0.6,
 		Cost = 120,
@@ -723,6 +737,7 @@ GameConfig.Allies = {
 	},
 	InkSpirit = {
 		Name = "Ink Spirit",
+		UnlockLevel = 9,
 		Damage = 22,
 		FireInterval = 1.6,
 		Splash = 14,
@@ -732,6 +747,7 @@ GameConfig.Allies = {
 	},
 	Dragon = {
 		Name = "Pocket Dragon",
+		UnlockLevel = 24,
 		Damage = 40,
 		FireInterval = 1.3,
 		Splash = 18,
@@ -741,6 +757,7 @@ GameConfig.Allies = {
 	},
 	PaperWolf = {
 		Name = "Paper Wolf",
+		UnlockLevel = 12,
 		Damage = 15,
 		FireInterval = 0.35,
 		Cost = 320,
@@ -749,6 +766,7 @@ GameConfig.Allies = {
 	},
 	StarMoth = {
 		Name = "Star Moth",
+		UnlockLevel = 47,
 		Damage = 55,
 		FireInterval = 2.0,
 		Splash = 26,
@@ -775,11 +793,12 @@ GameConfig.Characters = {
 }
 
 GameConfig.Eggs = {
-	Common = { Name = "Common Egg", Cost = 50, Pets = { "Bird", "Wingman" }, Color = Color3.fromRGB(200, 200, 200) },
-	Rare = { Name = "Rare Egg", Cost = 150, Pets = { "InkSpirit", "PaperWolf" }, Color = Color3.fromRGB(90, 160, 240) },
-	Legendary = { Name = "Legendary Egg", Cost = 400, Pets = { "Dragon" }, Color = Color3.fromRGB(255, 205, 70) },
-	Mythic = { Name = "Mythic Egg", Cost = 1200, Pets = { "StarMoth" }, Color = Color3.fromRGB(230, 120, 255) },
+	Common = { Name = "Common Egg", Cost = 50, UnlockLevel = 1, Odds = { Bird = 70, Wingman = 30 }, Pets = { "Bird", "Wingman" }, Color = Color3.fromRGB(200, 200, 200) },
+	Rare = { Name = "Rare Egg", Cost = 150, UnlockLevel = 9, Odds = { InkSpirit = 65, PaperWolf = 35 }, Pets = { "InkSpirit", "PaperWolf" }, Color = Color3.fromRGB(90, 160, 240) },
+	Legendary = { Name = "Legendary Egg", Cost = 400, UnlockLevel = 24, Odds = { Dragon = 100 }, Pets = { "Dragon" }, Color = Color3.fromRGB(255, 205, 70) },
+	Mythic = { Name = "Mythic Egg", Cost = 1200, UnlockLevel = 47, Odds = { StarMoth = 100 }, Pets = { "StarMoth" }, Color = Color3.fromRGB(230, 120, 255) },
 }
+GameConfig.EggOrder = { "Common", "Rare", "Legendary", "Mythic" }
 GameConfig.Pets = GameConfig.Allies
 GameConfig.MaxPets = GameConfig.MaxAllies
 
