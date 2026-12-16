@@ -55,7 +55,10 @@ local FLIGHT_ACCELERATION = 92
 local AIR_DRAG = 0.48
 local GROUND_DRAG = 1.4
 local GROUND_IDLE_DRAG = 8.5
-local GRAVITY = 38
+local ALTITUDE_CLIMB_RATE = 15
+local ALTITUDE_SPRING = 8
+local ALTITUDE_DAMPING = 5.5
+local MAX_ALTITUDE_ACCELERATION = 44
 local VERTICAL_DRAG = 0.12
 local MAX_VERTICAL_SPEED_FACTOR = 0.73
 local VERTICAL_CONTROL_MULTIPLIER = 1.02
@@ -149,6 +152,7 @@ local headingYaw = 0
 local wrongWay = false
 local altitudeHoldActive = false
 local altitudeHoldY: number? = nil
+local altitudeTargetY: number? = nil
 local bank = 0
 local grounded = true
 local crashing = false
@@ -746,6 +750,7 @@ local function buildHangar(requestedTheme: string?)
 		label.TextWrapped = true
 		label.Parent = surface
 		local prompt = Instance.new("ProximityPrompt")
+		prompt:SetAttribute("HangarId", hangarKey)
 		prompt.ActionText = if hangarKey == themeId then "HOME" else "SET HOME"
 		prompt.ObjectText = hangarCfg.Name
 		prompt.KeyboardKeyCode = Enum.KeyCode.E
@@ -859,6 +864,7 @@ local function buildHangar(requestedTheme: string?)
 		pad.Parent = label
 
 		local prompt = Instance.new("ProximityPrompt")
+		prompt:SetAttribute("EggId", eggId)
 		prompt.ActionText = "HATCH"
 		prompt.ObjectText = string.format("%s • %d gems", eggCfg.Name, eggCfg.Cost)
 		prompt.KeyboardKeyCode = Enum.KeyCode.E
@@ -2151,6 +2157,9 @@ local function update(dt: number)
 
 	local moveInput = readInput()
 	local corridor = GameConfig.Corridor
+	local floorY = corridor.GroundY + (corridor.PlaneGroundClearance or 2.3)
+	local boundaryX = corridor.HalfWidth - BOUNDARY_MARGIN
+	local boundaryY = corridor.MaxHeight - BOUNDARY_MARGIN
 	local altitudeHold = UserInputService.KeyboardEnabled
 		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
 			or UserInputService:IsKeyDown(Enum.KeyCode.RightShift))
@@ -2159,10 +2168,14 @@ local function update(dt: number)
 			altitudeHoldY = planePos.Y
 		end
 		altitudeHoldActive = true
-		moveInput = Vector3.new(moveInput.X, 0, moveInput.Z)
+		altitudeTargetY = altitudeHoldY
 	else
 		altitudeHoldActive = false
 		altitudeHoldY = nil
+		if moveInput.Y ~= 0 then
+			local target = altitudeTargetY or planePos.Y
+			altitudeTargetY = math.clamp(target + moveInput.Y * ALTITUDE_CLIMB_RATE * dt, floorY, boundaryY)
+		end
 	end
 
 	-- Boost: charge is earned by kills and spent in a burst of speed.
@@ -2180,7 +2193,6 @@ local function update(dt: number)
 		currentSpeed = 0
 	end
 
-	local floorY = corridor.GroundY + (corridor.PlaneGroundClearance or 2.3)
 	local wasGrounded = grounded
 	local braking = UserInputService.KeyboardEnabled
 		and UserInputService:IsKeyDown(keyBindings.Backward)
@@ -2201,15 +2213,17 @@ local function update(dt: number)
 	-- W accelerates along the nose. S cuts thrust and applies stronger drag.
 	local acceleration = FLIGHT_ACCELERATION * (if boosting then 1.18 else 1)
 	planeVelocity += forwardDirection * (throttle * acceleration) * dt
-	if altitudeHold then
-		planeVelocity = Vector3.new(planeVelocity.X, 0, planeVelocity.Z)
-	else
-		planeVelocity += Vector3.new(
-			0,
-			moveInput.Y * acceleration * VERTICAL_CONTROL_MULTIPLIER - GRAVITY,
-			0
-		) * dt
-	end
+	-- A damped altitude spring supplies lift and keeps the aircraft gliding at
+	-- its current height. Q/E move the target smoothly; no-input is not a fall.
+	local targetAltitude = if altitudeHold and altitudeHoldY ~= nil
+		then altitudeHoldY else (altitudeTargetY or planePos.Y)
+	local altitudeError = targetAltitude - planePos.Y
+	local verticalAcceleration = math.clamp(
+		altitudeError * ALTITUDE_SPRING - planeVelocity.Y * ALTITUDE_DAMPING,
+		-MAX_ALTITUDE_ACCELERATION,
+		MAX_ALTITUDE_ACCELERATION
+	)
+	planeVelocity += Vector3.new(0, verticalAcceleration, 0) * dt
 
 	local drag = if wasGrounded then GROUND_IDLE_DRAG else AIR_DRAG
 	if throttle > 0.01 and wasGrounded then
@@ -2239,11 +2253,6 @@ local function update(dt: number)
 	)
 
 	local nextPosition = planePos + planeVelocity * dt
-	if altitudeHold and altitudeHoldY ~= nil then
-		nextPosition = Vector3.new(nextPosition.X, altitudeHoldY, nextPosition.Z)
-	end
-	local boundaryX = corridor.HalfWidth - BOUNDARY_MARGIN
-	local boundaryY = corridor.MaxHeight - BOUNDARY_MARGIN
 	local hitSide = math.abs(nextPosition.X) >= boundaryX
 	local hitCeiling = nextPosition.Y >= boundaryY
 	local hitGround = not wasGrounded and nextPosition.Y <= floorY
@@ -2564,6 +2573,7 @@ function Flight.StartRun()
 	bossSpawnedZones = {}
 	zone = GameConfig.Zones[1]
 	planePos = Vector3.new(0, GameConfig.Corridor.GroundY + (GameConfig.Corridor.PlaneGroundClearance or 2.3), 0)
+	altitudeTargetY = planePos.Y
 	planeVelocity = Vector3.zero
 	planeRotation = CFrame.lookAt(planePos, planePos + Vector3.new(0, 0, -1))
 	headingYaw = 0
@@ -2656,6 +2666,7 @@ function Flight.EndRun(reason: string)
 	running = false
 	altitudeHoldActive = false
 	altitudeHoldY = nil
+	altitudeTargetY = nil
 	clearBoundaryWarningEffect()
 	resetPointerInput()
 	cameraShake = 0
@@ -2726,6 +2737,30 @@ function Flight.RefreshHangar()
 	buildMenuAllies()
 end
 
+local function refreshHangarPromptLabels()
+	if not hangar then
+		return
+	end
+	local data = State.Data
+	for _, descendant in ipairs(hangar:GetDescendants()) do
+		if descendant:IsA("ProximityPrompt") then
+			local hangarId = descendant:GetAttribute("HangarId")
+			local eggId = descendant:GetAttribute("EggId")
+			if type(hangarId) == "string" then
+				local hangarConfig = GameConfig.Hangars[hangarId]
+				local unlocked = data and data.UnlockedHangars and data.UnlockedHangars[hangarId] == true
+				descendant.ActionText = if unlocked then (hangarId == (data.EquippedHangar or "Cardboard") and "HOME" or "SET HOME")
+					else ("LOCKED • " .. tostring(hangarConfig and hangarConfig.UnlockDistance or 0) .. " M")
+			elseif type(eggId) == "string" then
+				local eggConfig = GameConfig.Eggs[eggId]
+				local requiredLevel = eggConfig and eggConfig.UnlockLevel or 1
+				local unlocked = data and (data.Level or 1) >= requiredLevel
+				descendant.ActionText = if unlocked then "HATCH" else ("LOCKED • LV " .. tostring(requiredLevel))
+			end
+		end
+	end
+end
+
 function Flight.Init()
 	if initialized then
 		return
@@ -2760,6 +2795,7 @@ function Flight.Init()
 	end)
 
 	State.OnLoaded(function()
+		refreshHangarPromptLabels()
 		if not running then
 			buildMenuPlane()
 			buildMenuAllies()
@@ -2780,6 +2816,7 @@ function Flight.Init()
 	end)
 
 	State.OnUpdate(function(data)
+		refreshHangarPromptLabels()
 		if running or not data then
 			return
 		end
