@@ -621,7 +621,7 @@ local function buildMenu()
 		Name = "Tagline",
 		Position = UDim2.new(0, 42, 0, 192),
 		Size = UDim2.new(0, 520, 0, 24),
-		Text = "FLY FARTHER.  HIT HARDER.  COME BACK STRONGER.",
+		Text = "BEAT SIX BOSSES.  DESTROY THE GREAT FOLD.",
 		Font = FONT,
 		TextSize = 13,
 		TextColor3 = C.Sun,
@@ -723,7 +723,7 @@ local function buildMenu()
 		"W accelerates; S brakes; A/D turn",
 		"Q/E altitude; hold Shift to lock height",
 		"Left Ctrl boosts; mouse aims and sprays",
-		"Use a U-turn to fly back the other way",
+		"Beat the boss to unlock the next zone",
 	}
 	for index, line in ipairs(tutorialLines) do
 		text(tutorial, {
@@ -798,6 +798,37 @@ local function buildMenu()
 		TextStrokeColor3 = C.Ink,
 	})
 
+	-- The current goal and where the next flight starts.
+	menuRefs.goal = text(menu, {
+		Name = "Goal",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -236),
+		Size = UDim2.new(0, 700, 0, 26),
+		Text = "",
+		Font = FONT,
+		TextSize = 16,
+		TextColor3 = C.Sun,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextStrokeTransparency = 0.3,
+		TextStrokeColor3 = C.Ink,
+	})
+	menuRefs.startZone = button(menu, {
+		Name = "StartZone",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -200),
+		Size = UDim2.new(0, 360, 0, 34),
+		Text = "START: PAPER TOWN",
+		TextSize = 13,
+		BackgroundColor3 = C.Grape,
+	}, function()
+		if not State.Data then
+			return
+		end
+		local unlocked = GameConfig.UnlockedZoneCount(State.Data.BossesBeaten)
+		local nextIndex = (State.Data.StartZone or 1) % unlocked + 1
+		Remotes.Get(Remotes.Purchase):FireServer({ Action = "startZone", Id = nextIndex })
+	end)
+
 	-- Primary actions.
 	local actions = new("Frame", {
 		Name = "Actions",
@@ -815,10 +846,6 @@ local function buildMenu()
 		TextSize = 30,
 		BackgroundColor3 = C.Mint,
 	}, function()
-    print("[PaperWings] FLY BUTTON CLICKED")
-    print("[PaperWings] Data loaded:", State.Data ~= nil)
-    print("[PaperWings] Stats loaded:", State.Stats ~= nil)
-
     local ok, err = xpcall(function()
         Flight.StartRun()
     end, debug.traceback)
@@ -826,8 +853,6 @@ local function buildMenu()
     if not ok then
         warn("[PaperWings] STARTUP ERROR:\n" .. tostring(err))
     end
-
-    print("[PaperWings] IsRunning:", Flight.IsRunning())
 end)
 	outline(fly, C.Ink, 3)
 	local shop = button(actions, {
@@ -870,6 +895,9 @@ end)
 		end },
 	}
 	for index, def in ipairs(secondaryDefs) do
+		if not GameConfig.ShowExtras and (def.Name == "Quests" or def.Name == "Daily" or def.Name == "Codes") then
+			continue
+		end
 		local b = button(secondary, {
 			Name = def.Name,
 			Position = UDim2.new(0, (index - 1) * 132, 0, 0),
@@ -1361,7 +1389,9 @@ local function buildShop()
 		Size = UDim2.new(1, -28, 0, 42),
 		BackgroundTransparency = 1,
 	}, shopFrame)
-	local tabs = { "Upgrades", "Prestige", "Planes", "Weapons", "Pets", "Shields", "Eggs", "Hangars", "Passes" }
+	local tabs = if GameConfig.ShowExtras
+		then { "Upgrades", "Prestige", "Planes", "Weapons", "Pets", "Shields", "Eggs", "Hangars", "Passes" }
+		else { "Upgrades", "Planes", "Weapons", "Shields" }
 	for index, name in ipairs(tabs) do
 		local width = 92
 		local b = button(tabBar, {
@@ -1667,7 +1697,8 @@ local function updateResults(result)
 	if result.Boss then
 		resultsRefs.subtitle.Text = "BOSS DEFEATED  •  " .. tostring(result.Boss.Name)
 	else
-		resultsRefs.subtitle.Text = if result.Reason == "death" then "SHOT DOWN  •  TRY AGAIN" else "RUN COMPLETE"
+		resultsRefs.subtitle.Text = if result.Reason == "victory" then "VICTORY!  THE GREAT FOLD IS DESTROYED"
+			elseif result.Reason == "death" then "SHOT DOWN  •  TRY AGAIN" else "RUN COMPLETE"
 	end
 end
 
@@ -1714,6 +1745,18 @@ function UI.RefreshTop()
 		else
 			menuRefs.event.Visible = false
 		end
+	end
+	if menuRefs.goal then
+		local unlocked = GameConfig.UnlockedZoneCount(data.BossesBeaten)
+		local target = GameConfig.Zones[unlocked]
+		local boss = GameConfig.GetBossForZone(target.Id)
+		if data.BossesBeaten and data.BossesBeaten[GameConfig.FinalZone] then
+			menuRefs.goal.Text = "YOU WON!  REBIRTH TO PLAY AGAIN, STRONGER."
+		else
+			menuRefs.goal.Text = string.format("GOAL: DESTROY %s IN %s", boss.Name, target.Name)
+		end
+		local start = GameConfig.Zones[math.clamp(data.StartZone or 1, 1, unlocked)]
+		menuRefs.startZone.Text = string.format("START: %s%s", start.Name, if unlocked > 1 then "  (CLICK TO CHANGE)" else "")
 	end
 	if menuRefs.Rebirth then
 		menuRefs.Rebirth.Visible = data.CanRebirth == true
@@ -2218,10 +2261,7 @@ function UI.Init()
 		UI.RefreshShop()
 	end)
 	State.OnRunUpdate(function(...)
-    print("[PaperWings] HUD EVENT RECEIVED")
-    updateHud(...)
-    print("[PaperWings] HUD visible:", hud.Visible)
-    print("[PaperWings] Menu visible:", menu.Visible)
+		updateHud(...)
 end)
 	State.OnRunEnded(function(result)
 		lastServerResult = nil
@@ -2268,7 +2308,6 @@ end)
 				resultsRefs.Kills.Text = "TARGETS  " .. tostring(payload.Kills or 0)
 				resultsRefs.Coins.Text = "COINS  " .. fmt(payload.Coins)
 				resultsRefs.Gems.Text = "GEMS  " .. fmt(payload.Gems)
-				resultsRefs.subtitle.Text = "REWARDS SAVED"
 			end
 			UI.RefreshTop()
 			UI.RefreshShop()

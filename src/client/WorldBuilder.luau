@@ -64,7 +64,10 @@ local function ellipsoid(parent, name, size, pos, color, material, rx, ry, rz)
 		color,
 		material
 	)
-	p.Shape = Enum.PartType.Ball
+	-- A Ball-shaped Part is always a perfect sphere; a mesh can be stretched.
+	local mesh = Instance.new("SpecialMesh")
+	mesh.MeshType = Enum.MeshType.Sphere
+	mesh.Parent = p
 	return p
 end
 
@@ -90,8 +93,8 @@ local function scaleModel(model: Model, scale: number)
 	local origin = model.PrimaryPart.CFrame
 	for _, d in ipairs(model:GetDescendants()) do
 		if d:IsA("BasePart") and d ~= model.PrimaryPart then
-			local offset = origin:PointToObjectSpace(d.CFrame.Position)
-			d.CFrame = origin * CFrame.new(offset * scale) * (d.CFrame - d.CFrame.Position)
+			local offset = d.Position - origin.Position
+			d.CFrame = CFrame.new(origin.Position + offset * scale) * d.CFrame.Rotation
 			d.Size = d.Size * scale
 		end
 	end
@@ -114,8 +117,7 @@ function WorldBuilder.BuildCloud(position: Vector3, scale: number): Model
 	}
 	for i, entry in ipairs(offsets) do
 		local size = entry[2] * scale
-		local puff = ball(model, "Puff" .. i, size, position + entry[1] * scale, if i % 2 == 0 then shade else white, PAPER)
-		puff.Size = Vector3.new(size, size * 0.62, size)
+		local puff = ellipsoid(model, "Puff" .. i, Vector3.new(size, size * 0.62, size), position + entry[1] * scale, if i % 2 == 0 then shade else white, PAPER)
 		puff.CastShadow = false
 	end
 	return model
@@ -794,21 +796,6 @@ enemyBuilders.ShredderWasp = function(config, scale)
 	return m
 end
 
-local enemyBuilderAliases = {
-	Crane = "DartDrone",
-	InkBat = "ShredderWasp",
-	StapleShooter = "StaplerTank",
-	InkBlob = "InkBlob",
-	EraserGolem = "StaplerTank",
-	PaperWasp = "ShredderWasp",
-	GlueTrap = "InkBlob",
-	MarkerSniper = "ScissorBot",
-	HolePunch = "ScissorBot",
-	PaperManta = "PaperManta",
-	InkMine = "InkMine",
-	MirrorSentinel = "MirrorSentinel",
-}
-
 enemyBuilders.PaperManta = function(config, scale)
 	local m = Instance.new("Model")
 	m.Name = "Enemy_PaperManta"
@@ -853,62 +840,250 @@ enemyBuilders.MirrorSentinel = function(config, scale)
 	return m
 end
 
+-- New silhouettes. Every face points toward +Z, which is where the player is.
+local function eyes(m, y, z, gap, size)
+	for side = -1, 1, 2 do
+		ball(m, "Eye", size, Vector3.new(side * gap, y, z), Color3.fromRGB(255, 70, 70), NEON)
+	end
+end
+
+enemyBuilders.Crane = function(config, scale)
+	local m = Instance.new("Model")
+	m.Name = "Enemy_Crane"
+	local c, a = config.Color, config.Accent
+	local body = part(m, "Body", Vector3.new(1.8, 1.4, 4), Vector3.zero, c, PAPER)
+	for side = -1, 1, 2 do
+		part(m, "Wing", Vector3.new(4, 0.2, 2.6), Vector3.new(side * 2.7, 1, 0), c, PAPER, 0, side * -12, side * 24)
+		part(m, "WingTip", Vector3.new(2.4, 0.18, 1.4), Vector3.new(side * 5.5, 2.3, -0.4), a, PAPER, 0, side * -20, side * 30)
+	end
+	part(m, "Neck", Vector3.new(0.5, 3, 0.5), Vector3.new(0, 1.6, 2.4), c, PAPER, 30, 0, 0)
+	part(m, "Head", Vector3.new(0.9, 0.9, 1.4), Vector3.new(0, 3, 3.4), c, PAPER)
+	part(m, "Beak", Vector3.new(0.3, 0.3, 1.4), Vector3.new(0, 2.9, 4.6), Color3.fromRGB(255, 170, 60), PAPER)
+	part(m, "Tail", Vector3.new(0.4, 0.4, 3.4), Vector3.new(0, 1.3, -3), a, PAPER, 35, 0, 0)
+	eyes(m, 3.2, 4, 0.4, 0.35)
+	m.PrimaryPart = body
+	scaleModel(m, scale)
+	return m
+end
+
+enemyBuilders.InkBat = function(config, scale)
+	local m = Instance.new("Model")
+	m.Name = "Enemy_InkBat"
+	local c, a = config.Color, config.Accent
+	local body = ellipsoid(m, "Body", Vector3.new(2.6, 3.2, 2.4), Vector3.zero, c, PAPER)
+	for side = -1, 1, 2 do
+		part(m, "Wing", Vector3.new(3.2, 2.2, 0.2), Vector3.new(side * 2.6, 0.5, 0), c, PAPER, 0, 0, side * 20)
+		part(m, "WingTip", Vector3.new(2.8, 1.2, 0.2), Vector3.new(side * 5, 0.8, 0), a, PAPER, 0, 0, side * -18)
+		part(m, "Ear", Vector3.new(0.5, 1.6, 0.4), Vector3.new(side * 0.8, 2, 0.2), c, PAPER, 0, 0, side * -18)
+		part(m, "Fang", Vector3.new(0.2, 0.7, 0.2), Vector3.new(side * 0.35, -0.6, 1.2), Color3.fromRGB(255, 255, 255), PAPER)
+	end
+	eyes(m, 0.4, 1.15, 0.6, 0.6)
+	m.PrimaryPart = body
+	scaleModel(m, scale)
+	return m
+end
+
+enemyBuilders.EraserGolem = function(config, scale)
+	local m = Instance.new("Model")
+	m.Name = "Enemy_EraserGolem"
+	local c, a = config.Color, config.Accent
+	local body = part(m, "Body", Vector3.new(4.4, 4, 3), Vector3.zero, c, PAPER)
+	part(m, "Sleeve", Vector3.new(4.6, 1.6, 3.2), Vector3.new(0, -0.6, 0), Color3.fromRGB(80, 120, 210), PAPER)
+	part(m, "Head", Vector3.new(2.8, 2.2, 2.4), Vector3.new(0, 3.1, 0), a, PAPER)
+	for side = -1, 1, 2 do
+		part(m, "Arm", Vector3.new(1.4, 3.6, 1.6), Vector3.new(side * 3.1, 0, 0), c, PAPER, 0, 0, side * 16)
+		part(m, "Fist", Vector3.new(2, 2, 2), Vector3.new(side * 3.7, -2.2, 0), a, PAPER)
+		part(m, "Leg", Vector3.new(1.4, 1.8, 1.8), Vector3.new(side * 1.2, -2.9, 0), c, PAPER)
+	end
+	eyes(m, 3.3, 1.25, 0.65, 0.55)
+	m.PrimaryPart = body
+	scaleModel(m, scale)
+	return m
+end
+
+enemyBuilders.GlueTrap = function(config, scale)
+	local m = Instance.new("Model")
+	m.Name = "Enemy_GlueTrap"
+	local c, a = config.Color, config.Accent
+	local body = part(m, "Bottle", Vector3.new(3.4, 4.6, 3.4), Vector3.zero, Color3.fromRGB(245, 245, 245), PAPER)
+	part(m, "Label", Vector3.new(3.5, 1.8, 3.5), Vector3.new(0, -0.6, 0), a, PAPER)
+	part(m, "Cap", Vector3.new(1.8, 1, 1.8), Vector3.new(0, 2.8, 0), Color3.fromRGB(230, 130, 50), PAPER)
+	part(m, "Nozzle", Vector3.new(0.8, 1.2, 0.8), Vector3.new(0, 3.8, 0), Color3.fromRGB(230, 130, 50), PAPER)
+	for i = 1, 6 do
+		local angle = i / 6 * math.pi * 2
+		ball(m, "Glob", 1.6, Vector3.new(math.cos(angle) * 3, -2.2 + (i % 2), math.sin(angle) * 3), c, GLASS)
+	end
+	eyes(m, 1.2, 1.8, 0.8, 0.7)
+	m.PrimaryPart = body
+	scaleModel(m, scale)
+	return m
+end
+
+enemyBuilders.MarkerSniper = function(config, scale)
+	local m = Instance.new("Model")
+	m.Name = "Enemy_MarkerSniper"
+	local c, a = config.Color, config.Accent
+	local body = part(m, "Barrel", Vector3.new(2.2, 2.2, 6), Vector3.zero, c, PAPER)
+	part(m, "Grip", Vector3.new(2.4, 2.4, 2), Vector3.new(0, 0, -1.2), a, PAPER)
+	part(m, "Collar", Vector3.new(1.5, 1.5, 1), Vector3.new(0, 0, 3.5), Color3.fromRGB(235, 235, 235), PAPER)
+	part(m, "Nib", Vector3.new(0.7, 0.7, 1.2), Vector3.new(0, 0, 4.5), a, NEON)
+	part(m, "Scope", Vector3.new(0.8, 0.8, 2.6), Vector3.new(0, 1.8, 0.6), Color3.fromRGB(40, 40, 50), PAPER)
+	ball(m, "Lens", 0.9, Vector3.new(0, 1.8, 2), a, NEON)
+	for side = -1, 1, 2 do
+		part(m, "Fin", Vector3.new(2.2, 0.2, 1.8), Vector3.new(side * 2, -0.4, -2), a, PAPER, 0, 0, side * -20)
+	end
+	m.PrimaryPart = body
+	scaleModel(m, scale)
+	return m
+end
+
+enemyBuilders.HolePunch = function(config, scale)
+	local m = Instance.new("Model")
+	m.Name = "Enemy_HolePunch"
+	local c, a = config.Color, config.Accent
+	local body = part(m, "Base", Vector3.new(6, 1.6, 4), Vector3.zero, a, FOIL)
+	part(m, "Lever", Vector3.new(5.6, 0.8, 4.2), Vector3.new(0, 3.2, 0), c, FOIL, -14, 0, 0)
+	for side = -1, 1, 2 do
+		part(m, "Post", Vector3.new(0.9, 2.4, 1.6), Vector3.new(side * 2.4, 1.8, -0.8), c, FOIL)
+		part(m, "Punch", Vector3.new(1, 2, 1), Vector3.new(side * 1.3, 2, 0.8), Color3.fromRGB(220, 224, 232), FOIL)
+		ball(m, "Hole", 1.1, Vector3.new(side * 1.3, 0.8, 0.8), Color3.fromRGB(20, 20, 30), PAPER)
+	end
+	eyes(m, 0, 2.05, 1.6, 0.8)
+	m.PrimaryPart = body
+	scaleModel(m, scale)
+	return m
+end
+
+-- Keep each enemy's pivot world-aligned so it can be placed without rotating it.
+local function alignPivot(model: Model)
+	local root = model.PrimaryPart
+	if root then
+		root.PivotOffset = root.CFrame:ToObjectSpace(CFrame.new(root.Position))
+	end
+end
+
+local enemyBuilderAliases = {
+	StapleShooter = "StaplerTank",
+	PaperWasp = "ShredderWasp",
+}
+
 function WorldBuilder.BuildEnemy(enemyId: string, scale: number?): Model
 	local config = GameConfig.Enemies[enemyId] or GameConfig.Enemies.InkBlob
 	local builderId = enemyBuilderAliases[enemyId] or enemyId
 	local build = enemyBuilders[builderId] or enemyBuilders.InkBlob
-	return build(config, scale or config.Scale or 1)
+	local model = build(config, scale or config.Scale or 1)
+	alignPivot(model)
+	return model
 end
 
 -- ------------------------------------------------------------------ bosses ---
+local bossBuilders = {}
+
+local STEEL = Color3.fromRGB(220, 230, 245)
+
+bossBuilders.GiantScissors = function(m, main, accent)
+	local core = ball(m, "Pivot", 5, Vector3.zero, accent, NEON)
+	for side = -1, 1, 2 do
+		part(m, "Blade", Vector3.new(3, 22, 1.4), Vector3.new(side * 4.4, 10, 0), STEEL, FOIL, 0, 0, side * -24)
+		part(m, "Edge", Vector3.new(0.6, 20, 1.6), Vector3.new(side * 3.4, 10, 0), accent, NEON, 0, 0, side * -24)
+		part(m, "Shank", Vector3.new(2.4, 9, 1.4), Vector3.new(side * -2, -4.5, 0), STEEL, FOIL, 0, 0, side * -24)
+		-- Finger ring, built from four bars so the hole is real.
+		local x, y = side * 7, -12
+		part(m, "RingTop", Vector3.new(9, 2.2, 2.4), Vector3.new(x, y + 4, 0), main, PAPER)
+		part(m, "RingBottom", Vector3.new(9, 2.2, 2.4), Vector3.new(x, y - 4, 0), main, PAPER)
+		part(m, "RingLeft", Vector3.new(2.2, 8, 2.4), Vector3.new(x - 3.6, y, 0), main, PAPER)
+		part(m, "RingRight", Vector3.new(2.2, 8, 2.4), Vector3.new(x + 3.6, y, 0), main, PAPER)
+		ball(m, "Eye", 2, Vector3.new(side * 1.6, 2.6, 2), Color3.fromRGB(255, 40, 40), NEON)
+	end
+	return core
+end
+
+bossBuilders.PencilTitan = function(m, main, accent)
+	local core = part(m, "Shaft", Vector3.new(8, 22, 8), Vector3.zero, main, PAPER)
+	part(m, "Stripe", Vector3.new(2, 22, 8.4), Vector3.zero, accent, PAPER)
+	part(m, "Wood", Vector3.new(6, 3, 6), Vector3.new(0, 12.5, 0), Color3.fromRGB(235, 200, 150), WOOD)
+	part(m, "WoodTip", Vector3.new(3.6, 3, 3.6), Vector3.new(0, 15.5, 0), Color3.fromRGB(235, 200, 150), WOOD)
+	part(m, "Lead", Vector3.new(1.6, 3, 1.6), Vector3.new(0, 18.5, 0), Color3.fromRGB(50, 50, 60), FOIL)
+	part(m, "Ferrule", Vector3.new(8.8, 3, 8.8), Vector3.new(0, -12.5, 0), STEEL, FOIL)
+	part(m, "Eraser", Vector3.new(8, 5, 8), Vector3.new(0, -16.5, 0), Color3.fromRGB(235, 110, 145), PAPER)
+	for side = -1, 1, 2 do
+		part(m, "Arm", Vector3.new(9, 2.4, 2.4), Vector3.new(side * 8, 0, 0), main, PAPER, 0, 0, side * -25)
+		part(m, "Claw", Vector3.new(4, 4, 4), Vector3.new(side * 13, -3, 0), accent, PAPER)
+		ball(m, "Eye", 2.4, Vector3.new(side * 2, 5, 4.2), Color3.fromRGB(255, 255, 255), NEON)
+		ball(m, "Pupil", 1, Vector3.new(side * 2, 5, 5.4), Color3.fromRGB(20, 20, 30), PAPER)
+		part(m, "Brow", Vector3.new(3.4, 0.8, 0.8), Vector3.new(side * 2, 7, 4.4), Color3.fromRGB(40, 30, 30), PAPER, 0, 0, side * 22)
+	end
+	return core
+end
+
+bossBuilders.InkLeviathan = function(m, main, accent)
+	local core = ellipsoid(m, "Head", Vector3.new(18, 14, 14), Vector3.zero, main, PAPER)
+	for i = 1, 6 do
+		local size = 13 - i * 1.5
+		ball(m, "Segment", size, Vector3.new(math.sin(i * 1.1) * 7, -i * 1.2, -6 - i * 5), main, PAPER)
+		part(m, "Spine", Vector3.new(0.8, 4, 3), Vector3.new(math.sin(i * 1.1) * 7, -i * 1.2 + size / 2 + 1, -6 - i * 5), accent, NEON)
+	end
+	for side = -1, 1, 2 do
+		part(m, "Fin", Vector3.new(10, 1, 7), Vector3.new(side * 12, -2, -1), accent, PAPER, 0, side * 20, side * 22)
+		ball(m, "Eye", 3.4, Vector3.new(side * 4.4, 3, 6), Color3.fromRGB(255, 240, 140), NEON)
+		ball(m, "Pupil", 1.3, Vector3.new(side * 4.4, 3, 7.6), Color3.fromRGB(20, 10, 40), PAPER)
+		for tooth = 1, 3 do
+			part(m, "Tooth", Vector3.new(1, 2.4, 1), Vector3.new(side * tooth * 1.8, -4, 6.6), Color3.fromRGB(255, 255, 255), PAPER)
+		end
+	end
+	part(m, "Mouth", Vector3.new(12, 2, 1), Vector3.new(0, -3, 6.2), Color3.fromRGB(15, 8, 30), PAPER)
+	return core
+end
+
+bossBuilders.StormShears = function(m, main, accent)
+	local core = ball(m, "Core", 9, Vector3.zero, main, FOIL)
+	ball(m, "Eye", 4, Vector3.new(0, 0, 4), accent, NEON)
+	for i = 1, 4 do
+		local angle = math.rad(45 + i * 90)
+		local direction = Vector3.new(math.cos(angle), math.sin(angle), 0)
+		part(m, "Blade", Vector3.new(14, 3, 1), direction * 11, STEEL, FOIL, 0, 0, math.deg(angle))
+		part(m, "Edge", Vector3.new(12, 0.6, 1.4), direction * 12, accent, NEON, 0, 0, math.deg(angle))
+		ball(m, "Orb", 3, direction * 19, accent, NEON)
+	end
+	return core
+end
+
+bossBuilders.CloudColossus = function(m, main, accent)
+	local core = ellipsoid(m, "Torso", Vector3.new(18, 15, 11), Vector3.zero, main, PAPER)
+	ellipsoid(m, "Head", Vector3.new(11, 9, 9), Vector3.new(0, 10, 0), main, PAPER)
+	for side = -1, 1, 2 do
+		ball(m, "Shoulder", 10, Vector3.new(side * 11, 4, 0), main, PAPER)
+		ball(m, "Arm", 7, Vector3.new(side * 15, -2, 1), main, PAPER)
+		ball(m, "Fist", 8, Vector3.new(side * 17, -8, 3), accent, PAPER)
+		ball(m, "Eye", 2.2, Vector3.new(side * 2.4, 11, 4.4), accent, NEON)
+		part(m, "Horn", Vector3.new(2, 7, 2), Vector3.new(side * 4.5, 16, 0), accent, NEON, 0, 0, side * -30)
+	end
+	ball(m, "Furnace", 5, Vector3.new(0, -1, 5), accent, NEON)
+	return core
+end
+
+bossBuilders.GreatFold = function(m, main, accent)
+	local core = part(m, "Heart", Vector3.new(9, 9, 9), Vector3.zero, main, FOIL, 0, 0, 45)
+	ball(m, "Eye", 5, Vector3.new(0, 0, 5), accent, NEON)
+	ball(m, "Pupil", 2, Vector3.new(0, 0, 7.4), Color3.fromRGB(15, 10, 25), PAPER)
+	for i = 1, 8 do
+		local angle = i / 8 * math.pi * 2
+		local direction = Vector3.new(math.cos(angle), math.sin(angle), 0)
+		part(m, "Petal", Vector3.new(11, 5, 0.8), direction * 11, main, PAPER, 0, 0, math.deg(angle))
+		part(m, "Crease", Vector3.new(10, 0.5, 1.1), direction * 11, accent, NEON, 0, 0, math.deg(angle))
+		part(m, "Shard", Vector3.new(2.4, 2.4, 1), direction * 19, accent, NEON, 0, 0, math.deg(angle) + 45)
+	end
+	return core
+end
+
 function WorldBuilder.BuildBoss(bossDef): Model
 	local m = Instance.new("Model")
 	m.Name = "Boss_" .. (bossDef.Name or "Boss")
 	local main = bossDef.Color or Color3.fromRGB(240, 140, 160)
 	local accent = bossDef.Accent or Color3.fromRGB(255, 220, 120)
-
-	-- Giant folded golem / titan: wide shoulders, horned crown, glowing core.
-	local torso = part(m, "Torso", Vector3.new(15, 16, 11), Vector3.zero, main, PAPER)
-	part(m, "ChestBand", Vector3.new(15.6, 2.2, 11.6), Vector3.new(0, 2, 0), accent, NEON)
-	part(m, "Head", Vector3.new(10, 9, 9), Vector3.new(0, 12.5, 0), main, PAPER)
-	wedge(m, "HornL", Vector3.new(3, 8, 3), Vector3.new(-5.5, 18.5, 0), accent, PAPER, 0, 0, 24)
-	wedge(m, "HornR", Vector3.new(3, 8, 3), Vector3.new(5.5, 18.5, 0), accent, PAPER, 0, 0, -24)
-	part(m, "ArmL", Vector3.new(6, 15, 6), Vector3.new(-11, -1, 0), main, PAPER, 0, 0, 12)
-	part(m, "ArmR", Vector3.new(6, 15, 6), Vector3.new(11, -1, 0), main, PAPER, 0, 0, -12)
-	ball(m, "EyeL", 2.2, Vector3.new(-2.4, 13, 4.6), Color3.fromRGB(255, 60, 60), NEON)
-	ball(m, "EyeR", 2.2, Vector3.new(2.4, 13, 4.6), Color3.fromRGB(255, 60, 60), NEON)
-	local bossModel = bossDef.Model
-	if bossModel == "GiantScissors" then
-		wedge(m, "ScissorBladeL", Vector3.new(3.2, 25, 2.4), Vector3.new(-12, 4, 5), Color3.fromRGB(220, 230, 245), FOIL, 0, 0, 18)
-		wedge(m, "ScissorBladeR", Vector3.new(3.2, 25, 2.4), Vector3.new(12, 4, 5), Color3.fromRGB(220, 230, 245), FOIL, 0, 0, -18)
-		ball(m, "PivotBolt", 3.2, Vector3.new(0, 1, 7), accent, NEON)
-	elseif bossModel == "PencilTitan" then
-		part(m, "PencilShaft", Vector3.new(4.5, 28, 4.5), Vector3.new(0, 23, -2), Color3.fromRGB(245, 190, 55), PAPER)
-		wedge(m, "PencilTip", Vector3.new(4.5, 8, 4.5), Vector3.new(0, 41, -2), Color3.fromRGB(70, 58, 46), PAPER)
-		part(m, "EraserCap", Vector3.new(6, 5, 6), Vector3.new(0, 7, -2), Color3.fromRGB(235, 110, 145), PAPER)
-	elseif bossModel == "InkLeviathan" then
-		for i = 1, 5 do
-			ellipsoid(m, "LeviathanFin" .. i, Vector3.new(6, 4, 7),
-				Vector3.new((if i % 2 == 0 then 1 else -1) * 8, -5 - i * 1.5, -8 - i * 5), accent, NEON)
-		end
-		part(m, "InkCrest", Vector3.new(2, 18, 18), Vector3.new(0, 14, -8), accent, NEON)
-	elseif bossModel == "StormShears" then
-		for side = -1, 1, 2 do
-			wedge(m, "StormBlade" .. side, Vector3.new(4, 28, 3), Vector3.new(side * 14, 6, 4), accent, NEON, 0, 0, side * 24)
-			ball(m, "StormOrb" .. side, 4, Vector3.new(side * 18, 18, 0), Color3.fromRGB(120, 220, 255), NEON)
-		end
-	elseif bossModel == "CloudColossus" then
-		for i = 1, 7 do
-			local angle = i / 7 * math.pi * 2
-			ellipsoid(m, "CloudShoulder" .. i, Vector3.new(7, 6, 7),
-				Vector3.new(math.cos(angle) * 14, 8 + math.sin(angle) * 4, -3), Color3.fromRGB(245, 245, 255), PAPER)
-		end
-	elseif bossModel == "GreatFold" then
-		part(m, "GoldenFoldCrown", Vector3.new(22, 2, 22), Vector3.new(0, 23, 0), accent, NEON, 0, 0, 45)
-		part(m, "FoldCore", Vector3.new(5, 22, 5), Vector3.new(0, 1, 7), Color3.fromRGB(255, 232, 150), FOIL)
-	end
-
-	m.PrimaryPart = torso
+	local build = bossBuilders[bossDef.Model] or bossBuilders.GreatFold
+	m.PrimaryPart = build(m, main, accent)
+	alignPivot(m)
 	return m
 end
 

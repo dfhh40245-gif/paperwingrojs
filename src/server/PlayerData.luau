@@ -22,7 +22,8 @@ function PlayerData.Default()
 		Version = SAVE_VERSION,
 		Coins = 0,
 		Gems = 0,
-		Upgrades = { Damage = 1, Health = 1, Speed = 1, Magnet = 1, Luck = 1 },
+		Upgrades = { Damage = 1, Health = 1, Speed = 1, Magnet = 1, Luck = 1, FireRate = 1 },
+		StartZone = 1,
 		UnlockedPlanes = { Classic = true },
 		UnlockedWeapons = { Dart = true },
 		UnlockedAllies = {},
@@ -92,16 +93,7 @@ function PlayerData.AllyLimit(data, perks): number
 end
 
 function PlayerData.CanRebirth(data): boolean
-	if PlayerData.GetLevel(data) >= GameConfig.Rebirth.RequiredLevel then
-		return true
-	end
-	local beaten = 0
-	if type(data.BossesBeaten) == "table" then
-		for _ in pairs(data.BossesBeaten) do
-			beaten += 1
-		end
-	end
-	return beaten >= GameConfig.Rebirth.AltBossCount
+	return type(data.BossesBeaten) == "table" and data.BossesBeaten[GameConfig.FinalZone] == true
 end
 
 -- Coerce unknown/garbage saved values into a safe schema.
@@ -175,6 +167,8 @@ function PlayerData.Sanitize(data)
 			end
 		end
 	end
+
+	clean.StartZone = int(data.StartZone, 1, GameConfig.UnlockedZoneCount(clean.BossesBeaten))
 
 	if type(data.Eggs) == "table" then
 		for _, eggId in ipairs(data.Eggs) do
@@ -277,6 +271,7 @@ end
 -- The single payload the client receives, both on load and on every update.
 function PlayerData.Snapshot(data, perks, ownedPasses)
 	return {
+		StartZone = data.StartZone,
 		Coins = data.Coins,
 		Gems = data.Gems,
 		Upgrades = data.Upgrades,

@@ -33,6 +33,7 @@ local SAVE_INTERVAL = 45
 local dataByPlayer: { [Player]: any } = {}
 local runByPlayer: { [Player]: any } = {}
 local dirty: { [Player]: boolean } = {}
+local pendingSaves = 0
 
 local remotes = {}
 
@@ -92,8 +93,11 @@ local function saveNow(player: Player)
 	end
 	data.LastSeen = os.time()
 	dirty[player] = false
+	local key = keyFor(player)
+	pendingSaves += 1
 	task.spawn(function()
-		DataService.Save(keyFor(player), data)
+		DataService.Save(key, data)
+		pendingSaves -= 1
 	end)
 end
 
@@ -151,37 +155,31 @@ local function checkAchievements(player: Player, data)
 end
 
 -- ------------------------------------------------------------- rewards ----
-local function computeReward(data, perks, distance: number, kills: number, comboSteps: number, bossZone: string?)
+local function computeReward(data, perks, flown: number, reached: number, pickedCoins: number, pickedGems: number, bossZones)
 	local stats = PlayerData.GetStats(data, perks)
-
-	local comboBonus = math.min(GameConfig.Combo.MaxBonus, comboSteps * GameConfig.Combo.BonusPerKill)
-	local coinMult = (stats.CoinMult or 1) * (1 + comboBonus)
+	local coinMult = stats.CoinMult or 1
 	local gemMult = stats.GemMult or 1
+	local zoneCoinMult = GameConfig.GetZoneForDistance(reached).CoinMult or 1
 
-	-- Deeper zones pay more per metre, so pushing distance always beats farming
-	-- the first zone. The multiplier is based on how far the run actually got.
-	local zoneCoinMult = GameConfig.GetZoneForDistance(distance).CoinMult or 1
-
-	-- Live-ops bonus (weekend rush, midweek gems, ...).
 	local event = GameConfig.GetActiveEvent()
 	local eventCoinMult = (event and event.CoinMult) or 1
 	local eventGemMult = (event and event.GemMult) or 1
 
-	local coins = distance * GameConfig.CoinPerMeter * zoneCoinMult * coinMult * eventCoinMult
-	coins += kills * GameConfig.KillCoinFlat * zoneCoinMult * coinMult * eventCoinMult
-	local gems = distance * GameConfig.GemPerMeter * zoneCoinMult * gemMult * eventGemMult
+	-- What you collected on screen, plus a smaller bonus for distance flown.
+	local coins = (pickedCoins + flown * GameConfig.CoinPerMeter * 0.4 * zoneCoinMult) * coinMult * eventCoinMult
+	local gems = (pickedGems + flown * GameConfig.GemPerMeter * zoneCoinMult) * gemMult * eventGemMult
 
 	local bossReward = nil
-	if bossZone then
-		local boss = GameConfig.GetBossForZone(bossZone)
-		if boss then
-			coins += boss.Coins * (stats.CoinMult or 1)
-			gems += boss.Gems * gemMult
-			bossReward = { Zone = bossZone, Name = boss.Name, Coins = boss.Coins, Gems = boss.Gems }
-		end
+	for _, zoneId in ipairs(bossZones) do
+		local boss = GameConfig.GetBossForZone(zoneId)
+		-- First kill pays in full, repeat kills pay a quarter.
+		local share = if data.BossesBeaten[zoneId] then 0.25 else 1
+		coins += boss.Coins * share * coinMult
+		gems += boss.Gems * share * gemMult
+		bossReward = { Zone = zoneId, Name = boss.Name }
 	end
 
-	return math.floor(coins + 0.5), math.floor(gems + 0.5), bossReward, comboBonus
+	return math.floor(coins + 0.5), math.floor(gems + 0.5), bossReward
 end
 
 -- -------------------------------------------------------------- runs ------
@@ -222,63 +220,64 @@ local function handleRunResult(player: Player, payload: any)
 	end
 
 	-- Clamp everything the client claims to what the clock allows.
-	local maxDistance = elapsed * MAX_METERS_PER_SECOND + 150
+	local unlocked = GameConfig.UnlockedZoneCount(data.BossesBeaten)
+	local startZone = math.clamp(math.floor(tonumber(payload.StartZone) or 1), 1, unlocked)
+	local startDistance = GameConfig.Zones[startZone].Min
+
+	local maxFlown = elapsed * MAX_METERS_PER_SECOND + 150
 	local claimedDistance = math.floor(tonumber(payload.Distance) or 0)
-	local distance = math.clamp(claimedDistance, 0, math.min(maxDistance, 1e6))
+	local flown = math.clamp(claimedDistance - startDistance, 0, math.min(maxFlown, 1e6))
+	local distance = startDistance + flown
 
-	local maxKills = elapsed * MAX_KILLS_PER_SECOND + 30
-	local claimedKills = math.floor(tonumber(payload.Kills) or 0)
-	local kills = math.clamp(claimedKills, 0, math.min(maxKills, 1e6))
+	local function clampClaim(value, limit: number): number
+		return math.clamp(math.floor(tonumber(value) or 0), 0, math.floor(limit))
+	end
+	local kills = clampClaim(payload.Kills, elapsed * MAX_KILLS_PER_SECOND + 30)
+	local pickedCoins = clampClaim(payload.Coins, elapsed * 80 + 300)
+	local pickedGems = clampClaim(payload.Gems, elapsed * 4 + 20)
 
-	local comboSteps = math.clamp(math.floor(tonumber(payload.Combo) or 0), 0, GameConfig.Combo.MaxSteps)
-
-	local bossZone = nil
-	if type(payload.BossZone) == "string" then
-		local boss = GameConfig.GetBossForZone(payload.BossZone)
-		if boss and distance >= boss.Distance then
-			bossZone = boss.Zone
+	local bossZones = {}
+	local seen = {}
+	if type(payload.BossZones) == "table" then
+		for _, zoneId in ipairs(payload.BossZones) do
+			local boss = type(zoneId) == "string" and GameConfig.GetBossForZone(zoneId)
+			if boss and not seen[zoneId] and boss.Distance >= startDistance and distance >= boss.Distance then
+				seen[zoneId] = true
+				table.insert(bossZones, zoneId)
+			end
 		end
 	end
 
 	local perks = MonetizationService.GetPerks(player)
-	local coins, gems, bossReward, comboBonus = computeReward(data, perks, distance, kills, comboSteps, bossZone)
+	local coins, gems, bossReward = computeReward(data, perks, flown, distance, pickedCoins, pickedGems, bossZones)
 
 	data.Coins += coins
 	data.Gems += gems
 	data.TotalKills += kills
-	data.TotalDistance += distance
+	data.TotalDistance += flown
 	data.TotalCoinsEarned += coins
 	data.TotalGemsEarned += gems
 	data.Runs += 1
 	data.BestDistance = math.max(data.BestDistance, distance)
 	data.BestKills = math.max(data.BestKills, kills)
-	if bossZone then
-		data.BossesBeaten[bossZone] = true
+	for _, zoneId in ipairs(bossZones) do
+		data.BossesBeaten[zoneId] = true
+	end
+	local nowUnlocked = GameConfig.UnlockedZoneCount(data.BossesBeaten)
+	if nowUnlocked > unlocked then
+		data.StartZone = nowUnlocked
+		notify(player, "NEW ZONE UNLOCKED: " .. GameConfig.Zones[nowUnlocked].Name)
 	end
 
 	addQuestProgress(data, "Kills", kills)
-	addQuestProgress(data, "Distance", distance)
+	addQuestProgress(data, "Distance", flown)
 	addQuestProgress(data, "Coins", coins)
 	addQuestProgress(data, "Gems", gems)
 	addQuestProgress(data, "Runs", 1)
-	if bossZone then
-		addQuestProgress(data, "Bosses", 1)
-	end
+	addQuestProgress(data, "Bosses", #bossZones)
 
 	checkAchievements(player, data)
 	LeaderboardService.Submit(player, data.BestDistance)
-
-	if claimedDistance > maxDistance + 1 or claimedKills > maxKills + 1 then
-		warn(
-			string.format(
-				"[GameService] clamped suspicious run from %s: claimed %d m / %d kills in %.1fs",
-				player.Name,
-				claimedDistance,
-				claimedKills,
-				elapsed
-			)
-		)
-	end
 
 	pushSnapshot(player)
 	markDirty(player)
@@ -289,7 +288,6 @@ local function handleRunResult(player: Player, payload: any)
 			Kills = kills,
 			Coins = coins,
 			Gems = gems,
-			Combo = comboBonus,
 			Boss = bossReward,
 			Level = PlayerData.GetLevel(data),
 		})
@@ -540,6 +538,14 @@ local function handlePurchase(player: Player, payload: any)
 		else
 			result.message = "Unknown hangar"
 		end
+	elseif action == "startZone" then
+		local index = math.floor(tonumber(id) or 1)
+		if index >= 1 and index <= GameConfig.UnlockedZoneCount(data.BossesBeaten) then
+			data.StartZone = index
+			result.success = true
+		else
+			result.message = "Beat the previous boss first"
+		end
 	elseif action == "removeAlly" then
 		for index, equipped in ipairs(data.Allies) do
 			if equipped == id then
@@ -570,13 +576,15 @@ local function handleRebirth(player: Player)
 	end
 	if not PlayerData.CanRebirth(data) then
 		if remotes.ShopSync then
-			remotes.ShopSync:FireClient(player, false, "Rebirth needs level " .. GameConfig.Rebirth.RequiredLevel)
+			remotes.ShopSync:FireClient(player, false, "Destroy The Great Fold to Rebirth")
 		end
 		return
 	end
 
 	data.Coins = 0
-	data.Upgrades = { Damage = 1, Health = 1, Speed = 1, Magnet = 1, Luck = 1 }
+	data.Upgrades = { Damage = 1, Health = 1, Speed = 1, Magnet = 1, Luck = 1, FireRate = 1 }
+	data.BossesBeaten = {}
+	data.StartZone = 1
 	data.Rebirths += 1
 
 	checkAchievements(player, data)
@@ -701,8 +709,12 @@ end
 
 local function onPlayerAdded(player: Player)
 	task.spawn(function()
-		local loaded = DataService.Load(keyFor(player))
+		local loaded, ok = DataService.Load(keyFor(player))
 		if not player.Parent then
+			return
+		end
+		if not ok then
+			player:Kick("Your save could not be loaded. Please rejoin in a moment.")
 			return
 		end
 
@@ -913,6 +925,10 @@ function GameService.Start()
 				data.LastSeen = os.time()
 				DataService.Save(keyFor(player), data)
 			end
+		end
+		-- Saves started by PlayerRemoving must finish before the server closes.
+		while pendingSaves > 0 do
+			task.wait(0.1)
 		end
 	end)
 

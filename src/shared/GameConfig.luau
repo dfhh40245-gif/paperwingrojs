@@ -362,7 +362,9 @@ GameConfig.Enemies = {
 GameConfig.Bosses = {
 	{
 		Zone = "PaperTown",
-		Distance = 1100,
+		Distance = 900,
+		Color = Color3.fromRGB(226, 80, 80),
+		Accent = Color3.fromRGB(255, 214, 90),
 		Key = "GiantScissors",
 		Model = "GiantScissors",
 		Name = "GIANT SCISSORS",
@@ -375,7 +377,9 @@ GameConfig.Bosses = {
 	},
 	{
 		Zone = "NotebookCanyon",
-		Distance = 3300,
+		Distance = 2100,
+		Color = Color3.fromRGB(245, 190, 55),
+		Accent = Color3.fromRGB(90, 140, 220),
 		Key = "PencilTitan",
 		Model = "PencilTitan",
 		Name = "PENCIL TITAN",
@@ -388,7 +392,9 @@ GameConfig.Bosses = {
 	},
 	{
 		Zone = "InkOcean",
-		Distance = 6800,
+		Distance = 4400,
+		Color = Color3.fromRGB(44, 36, 92),
+		Accent = Color3.fromRGB(176, 111, 225),
 		Key = "InkLeviathan",
 		Model = "InkLeviathan",
 		Name = "INK LEVIATHAN",
@@ -401,7 +407,9 @@ GameConfig.Bosses = {
 	},
 	{
 		Zone = "ScissorStorm",
-		Distance = 10500,
+		Distance = 7900,
+		Color = Color3.fromRGB(96, 100, 124),
+		Accent = Color3.fromRGB(120, 220, 255),
 		Key = "StormShears",
 		Model = "StormShears",
 		Name = "STORM SHEARS",
@@ -414,7 +422,9 @@ GameConfig.Bosses = {
 	},
 	{
 		Zone = "CloudForge",
-		Distance = 15500,
+		Distance = 11900,
+		Color = Color3.fromRGB(240, 242, 250),
+		Accent = Color3.fromRGB(255, 140, 90),
 		Key = "CloudColossus",
 		Model = "CloudColossus",
 		Name = "CLOUD COLOSSUS",
@@ -427,7 +437,9 @@ GameConfig.Bosses = {
 	},
 	{
 		Zone = "TheGreatFold",
-		Distance = 20000,
+		Distance = 16900,
+		Color = Color3.fromRGB(38, 32, 64),
+		Accent = Color3.fromRGB(255, 202, 76),
 		Key = "GreatFold",
 		Model = "GreatFold",
 		Name = "THE GREAT FOLD",
@@ -523,7 +535,11 @@ GameConfig.Upgrades = {
 	Luck = { Name = "Luck", Desc = "Better gem and egg drops", BaseCost = 300, Growth = 1.35, PerLevel = 0.05, Max = 1.00 },
 	FireRate = { Name = "Fire Rate", Desc = "Shoot more frequently while holding fire", BaseCost = 140, Growth = 1.28, PerLevel = 0.08, Max = 2.40 },
 }
-GameConfig.UpgradeOrder = { "Damage", "Health", "Speed", "Magnet", "Luck", "FireRate" }
+-- Side systems (eggs, pets, prestige, quests, codes, extra hangars) are hidden
+-- while the core game is being finished. Set to true to bring them back.
+GameConfig.ShowExtras = false
+
+GameConfig.UpgradeOrder = { "Damage", "Health", "Speed", "Magnet", "FireRate" }
 
 -- Prestige -------------------------------------------------------------------
 -- Permanent, gem-priced boosts. Unlike upgrades these survive rebirth, so they
@@ -839,6 +855,23 @@ function GameConfig.GetBossForZone(zoneId: string)
 		end
 	end
 	return nil
+end
+
+-- Progression ----------------------------------------------------------------
+-- Beating a zone's boss unlocks the next zone as a starting point. Beating the
+-- last boss wins the game and unlocks Rebirth (a harder-earned fresh start).
+GameConfig.FinalZone = "TheGreatFold"
+
+function GameConfig.UnlockedZoneCount(bossesBeaten): number
+	local count = 1
+	for index = 1, #GameConfig.Zones - 1 do
+		if bossesBeaten and bossesBeaten[GameConfig.Zones[index].Id] then
+			count = index + 1
+		else
+			break
+		end
+	end
+	return count
 end
 
 -- Live-ops events ------------------------------------------------------------

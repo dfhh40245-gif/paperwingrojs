@@ -128,6 +128,8 @@ end
 
 -- Run state
 local running = false
+local startZoneIndex = 1
+local victoryAt: number? = nil
 local planeModel: Model?
 local hangar: Model?
 local hangarThemeId: string? = nil
@@ -900,9 +902,11 @@ local function buildHangar(requestedTheme: string?)
 		})
 	end
 
-	makeEggPod(theme.Egg or "Common", Vector3.new(0, 3, -30), true)
-	makeEggPod("Common", Vector3.new(-18, 3, -22), false)
-	makeEggPod("Rare", Vector3.new(18, 3, -22), false)
+	if GameConfig.ShowExtras then
+		makeEggPod(theme.Egg or "Common", Vector3.new(0, 3, -30), true)
+		makeEggPod("Common", Vector3.new(-18, 3, -22), false)
+		makeEggPod("Rare", Vector3.new(18, 3, -22), false)
+	end
 
 	-- Lounge corner: couch, table, rug and lamp.
 	p(Vector3.new(44, 0.2, 32), CFrame.new(56, 3.14, 16), trim)
@@ -1381,7 +1385,7 @@ local function spawnEnemy(enemyId: string, options: SpawnOptions?): any?
 	end
 
 	local position = clampToCorridor(opts.Position or randomSpawnPosition())
-	model:PivotTo(CFrame.lookAt(position, position + Vector3.new(0, 0, 1)))
+	model:PivotTo(CFrame.new(position))
 	model.Parent = enemiesFolder
 
 	local healthMult = GameConfig.EnemyHealthMult(distance)
@@ -1446,7 +1450,7 @@ local function spawnBoss(bossDef: any)
 
 	local y = (GameConfig.Corridor.MinHeight + GameConfig.Corridor.MaxHeight) / 2
 	local position = Vector3.new(0, y, planePos.Z - BOSS_SPAWN_STANDOFF)
-	model:PivotTo(CFrame.lookAt(position, position + Vector3.new(0, 0, 1)))
+	model:PivotTo(CFrame.new(position))
 	model.Parent = enemiesFolder
 
 	local bossHealth = math.max(1, bossDef.Health or cfg.Health or 1)
@@ -1541,9 +1545,15 @@ local function killEnemy(record: any, awardCoins: boolean)
 		local payout = comboMultiplier()
 		if isBoss and record.BossDef then
 			local definition = record.BossDef
-			coinsCollected += math.floor((definition.Coins or 0) * payout)
-			gemsCollected += definition.Gems or 0
+			-- The server adds the boss reward to the final payout.
 			beatenBossZones[definition.Zone] = true
+			if definition.Zone == GameConfig.FinalZone then
+				victoryAt = runTime + 2.5
+				invulnerableUntil = math.huge
+				State.EmitNotify("YOU DESTROYED THE GREAT FOLD!")
+			else
+				State.EmitNotify(definition.Name .. " DESTROYED - NEXT ZONE UNLOCKED")
+			end
 		else
 			coinsCollected += math.floor(((cfg and cfg.Coins) or 0) * payout)
 			gemsCollected += (cfg and cfg.Gems) or 0
@@ -1924,7 +1934,7 @@ local function updateEnemies(dt: number)
 		end
 
 		if enemy.Model and enemy.Model.Parent then
-			enemy.Model:PivotTo(CFrame.lookAt(enemy.Pos, enemy.Pos + Vector3.new(0, 0, 1)))
+			enemy.Model:PivotTo(CFrame.new(enemy.Pos))
 		end
 
 		local contactDistance = (enemy.Pos - planePos).Magnitude
@@ -2100,8 +2110,16 @@ local function tryRevive(): boolean
 	health = maxHealth * 0.5
 	crashing = false
 	crashElapsed = 0
-	planePos = Vector3.new(planePos.X, math.max(planePos.Y, (GameConfig.Corridor.PlaneGroundClearance or 2.3) + 10), planePos.Z)
-	planeVelocity = Vector3.new(0, 18, 0)
+	-- Come back well away from the barriers, facing forward.
+	local safeX = GameConfig.Corridor.HalfWidth - 12
+	planePos = Vector3.new(
+		math.clamp(planePos.X, -safeX, safeX),
+		math.clamp(planePos.Y, 14, GameConfig.Corridor.MaxHeight - 14),
+		planePos.Z
+	)
+	headingYaw = 0
+	grounded = false
+	planeVelocity = Vector3.new(0, 18, -speed * 0.5)
 	invulnerableUntil = runTime + 2.5
 	cameraShake = 0
 	comboSteps = 0
@@ -2246,7 +2264,7 @@ local function update(dt: number)
 	local boundaryY = corridor.MaxHeight - BOUNDARY_MARGIN
 	local hitSide = math.abs(nextPosition.X) >= boundaryX
 	local hitCeiling = nextPosition.Y >= boundaryY
-	local hitGround = not wasGrounded and nextPosition.Y <= floorY
+	local hitGround = not wasGrounded and nextPosition.Y <= floorY and planeVelocity.Y < -18
 
 	if hitSide or hitCeiling or hitGround then
 		planePos = Vector3.new(
@@ -2409,6 +2427,13 @@ local function update(dt: number)
 	emitRunUpdate()
 	updateCamera(dt)
 
+	if victoryAt then
+		if runTime >= victoryAt then
+			Flight.EndRun("victory")
+		end
+		return
+	end
+
 	if health <= 0 then
 		if tryRevive() then
 			return
@@ -2524,8 +2549,8 @@ function Flight.StartRun()
 	local shieldCfg = GameConfig.Shields[stats.ShieldId] or GameConfig.Shields.None
 	local planeCfg = GameConfig.Planes[stats.PlaneId] or GameConfig.Planes.Classic
 	local supporters = stats.Pets or stats.Allies or {}
-	runDamageMultiplier = (if planeCfg then planeCfg.DamageMult or 1 else 1)
-		* (runWeapon.DamageMult or 1)
+	-- The plane bonus is already part of stats.Damage.
+	runDamageMultiplier = (runWeapon.DamageMult or 1)
 		* (1 + #supporters * 0.15)
 
 	-- Shields divide incoming damage; they never change outgoing damage.
@@ -2556,14 +2581,18 @@ function Flight.StartRun()
 	lastSpawn = 0
 	lastCoinSpawn = 0
 	lastMilestone = 0
+	victoryAt = nil
 	lastRunUpdate = 0
 	cameraShake = 0
 	bossActive = false
 	bossRecord = nil
 	beatenBossZones = {}
 	bossSpawnedZones = {}
-	zone = GameConfig.Zones[1]
-	planePos = Vector3.new(0, GameConfig.Corridor.GroundY + (GameConfig.Corridor.PlaneGroundClearance or 2.3), 0)
+	startZoneIndex = math.clamp(State.Data.StartZone or 1, 1, GameConfig.UnlockedZoneCount(State.Data.BossesBeaten))
+	zone = GameConfig.Zones[startZoneIndex]
+	distance = zone.Min
+	lastMilestone = math.floor(distance / 1000)
+	planePos = Vector3.new(0, GameConfig.Corridor.GroundY + (GameConfig.Corridor.PlaneGroundClearance or 2.3), -zone.Min / GameConfig.MetersPerStud)
 	planeVelocity = Vector3.zero
 	planeRotation = CFrame.lookAt(planePos, planePos + Vector3.new(0, 0, -1))
 	headingYaw = 0
@@ -2670,23 +2699,21 @@ function Flight.EndRun(reason: string)
 		Effects.Play("Death", nil, 0.5)
 	end
 
-	-- Send only the summary. The server remains authoritative for rewards.
-	local newlyBeatenBossZone: string? = nil
+	-- Send only the summary. The server clamps it and decides the reward.
+	local bossZones = {}
 	for _, definition in ipairs(GameConfig.Bosses) do
-		local alreadyBeaten = State.Data
-			and State.Data.BossesBeaten
-			and State.Data.BossesBeaten[definition.Zone]
-		if beatenBossZones[definition.Zone] and not alreadyBeaten then
-			newlyBeatenBossZone = definition.Zone
-			break
+		if beatenBossZones[definition.Zone] then
+			table.insert(bossZones, definition.Zone)
 		end
 	end
 
 	fireServer(Remotes.RunResult, {
+		StartZone = startZoneIndex,
 		Distance = math.floor(distance),
 		Kills = kills,
-		BossZone = newlyBeatenBossZone,
-		Combo = comboSteps,
+		Coins = coinsCollected,
+		Gems = gemsCollected,
+		BossZones = bossZones,
 	})
 
 	clearRunWorld()

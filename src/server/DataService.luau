@@ -45,14 +45,21 @@ local function safeRequest(action, fallback)
 	return fallback
 end
 
+-- Returns (data, ok). ok == false means the request failed, which must never be
+-- treated as a new player or the next save would wipe their progress.
 function DataService.Load(key: string)
 	if not store then
 		local cached = memory[key]
-		return if cached then table.clone(cached) else nil
+		return (if cached then table.clone(cached) else nil), true
 	end
-	return safeRequest(function()
+	local failed = {}
+	local result = safeRequest(function()
 		return store:GetAsync(key)
-	end, nil)
+	end, failed)
+	if result == failed then
+		return nil, false
+	end
+	return result, true
 end
 
 function DataService.Save(key: string, data): boolean

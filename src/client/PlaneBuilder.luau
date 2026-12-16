@@ -69,7 +69,10 @@ end
 local function ellipsoid(parent, name, size, x, y, z, color, material, rx, ry, rz)
 	local cf = CFrame.new(x, y, z) * CFrame.Angles(math.rad(rx or 0), math.rad(ry or 0), math.rad(rz or 0))
 	local p = makePart(parent, "Part", name, size, cf, color, material)
-	p.Shape = Enum.PartType.Ball
+	-- A Ball-shaped Part is always a perfect sphere; a mesh can be stretched.
+	local mesh = Instance.new("SpecialMesh")
+	mesh.MeshType = Enum.MeshType.Sphere
+	mesh.Parent = p
 	return p
 end
 
